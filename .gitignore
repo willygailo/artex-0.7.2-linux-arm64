@@ -37,3 +37,7 @@ wordlists/seclists/
 Thumbs.db
 .vscode/
 .idea/
+
+# Imported plugin archives & local staging (may contain API keys)
+W-skills.zip
+scopesentry-docker/plugins/

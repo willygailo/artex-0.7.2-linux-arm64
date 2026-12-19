@@ -340,7 +340,23 @@ Other types ignore `sort` and use the default time-based ordering.
 
 ---
 
-## 6. Troubleshooting
+## 6. Custom staged plugins (`scopesentry-docker/plugins/`)
+
+After uploading the staged plugins from `scopesentry-docker/plugins/` (see `manifest.json`) in the ScopeSentry Web UI (**Plugins → Upload/Import**) and starting the scan node (`--profile scan`), the following custom plugins become selectable via `mcp__scopesentry__list_plugins` / `create_scan_template`:
+
+| Scope | Archive | Plugin Name | Module | Default Params / Notes |
+| --- | --- | --- | --- | --- |
+| `scan` | `scan/SkipSameIP.zip` | `SkipSameIP` | `PortScanPreparation` | Pure Go; skips duplicate IPs via Redis/local cache |
+| `scan` | `scan/WafIpCheck.zip` | `WafIpCheck` | `PortScanPreparation` | Pure Go; HTTP check for Alibaba Cloud WAF banner |
+| `scan` | `scan/Findomain.zip` | `Findomain` | `SubdomainScan` | `-et 20` (downloads Findomain v9.0.4 linux binary) |
+| `scan` | `scan/go-dork.zip` | `go-dork` | `URLScan` | `-s -p 10` (downloads go-dork v1.0.3; supports `-x` proxy) |
+| `scan` | `scan/AI-Infra-Guard.zip` | `AI-Infra-Guard` | `VulnerabilityScan` | Downloads AI-Infra-Guard v2.6.0 linux binary |
+| `server` | `server/Nuclei Monitor.zip` | `Nuclei Monitor` | *(server)* | Downloads `projectdiscovery/nuclei-templates` & queries PD API |
+| `server` | `server/subdomain-monitor.zip` | `子域名监控` | *(server)* | CT log monitor (verify 2026/2027 shard validity) |
+
+---
+
+## 7. Troubleshooting
 
 
 | Symptom        | Fix                                                 |

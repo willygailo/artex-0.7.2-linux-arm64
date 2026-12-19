@@ -137,6 +137,7 @@ services:
     volumes:
       - ./data:/app/data
       - ./keys:/app/keys
+      - ../skills:/app/skills:ro
     logging: *default-logging
     restart: unless-stopped
 
