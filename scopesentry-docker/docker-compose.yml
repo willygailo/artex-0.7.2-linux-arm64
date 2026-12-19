@@ -1,0 +1,116 @@
+networks:
+  scopesentry-network:
+    name: scopesentry-network
+    driver: bridge
+  artex-net:
+    external: true
+    name: artex-docker_default
+
+services:
+  mongodb:
+    image: mongo:7.0.28
+    container_name: scopesentry-mongodb
+    restart: unless-stopped
+    command: ["mongod", "--wiredTigerCacheSizeGB", "0.25"]
+    mem_limit: 512m
+    ports:
+      - "127.0.0.1:27017:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD}
+    volumes:
+      - ./data/mongodb:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - scopesentry-network
+
+  redis:
+    image: redis:7.0.11
+    container_name: scopesentry-redis
+    restart: unless-stopped
+    mem_limit: 128m
+    ports:
+      - "127.0.0.1:6379:6379"
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD}", "--maxmemory", "64mb", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - ./data/redis/data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    networks:
+      - scopesentry-network
+
+  scope-sentry:
+    image: autumn27/scopesentry:latest
+    container_name: scope-sentry
+    restart: unless-stopped
+    mem_limit: 384m
+    ports:
+      - "127.0.0.1:8082:8082"
+    environment:
+      TIMEZONE: Asia/Manila
+      MONGODB_IP: scopesentry-mongodb
+      MONGODB_PORT: "27017"
+      MONGODB_DATABASE: ScopeSentry
+      MONGODB_USER: ${MONGO_INITDB_ROOT_USERNAME}
+      MONGODB_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD}
+      REDIS_IP: scopesentry-redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8082 >/dev/null || wget -qO- http://127.0.0.1:8082 >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    depends_on:
+      redis:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+    volumes:
+      - ./data/files:/opt/ScopeSentry/files
+      - ./data/images:/opt/ScopeSentry/images
+      - ./data/uploads:/opt/ScopeSentry/uploads
+    networks:
+      scopesentry-network:
+      artex-net:
+        aliases:
+          - scope-sentry
+
+  # Optional scan worker (731 MB). Start later with `--profile scan up -d`.
+  scopesentry-scan:
+    image: autumn27/scopesentry-scan:latest
+    profiles: ["scan"]
+    network_mode: host
+    container_name: scopesentry-scan
+    restart: unless-stopped
+    mem_limit: 1024m
+    ulimits:
+      core:
+        soft: 0
+        hard: 0
+    environment:
+      NodeName: node-test
+      TimeZoneName: Asia/Manila
+      MONGODB_IP: 127.0.0.1
+      MONGODB_PORT: "27017"
+      MONGODB_DATABASE: ScopeSentry
+      MONGODB_USER: ${MONGO_INITDB_ROOT_USERNAME}
+      MONGODB_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD}
+      REDIS_IP: 127.0.0.1
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    depends_on:
+      redis:
+        condition: service_healthy
+      scope-sentry:
+        condition: service_healthy

@@ -1,0 +1,38 @@
+# Environment files & secrets
+.env
+.env.*
+!.env.example
+*.env.local
+config.json
+*.key
+*.pem
+
+# Encryption keys & runtime state (Docker & standalone)
+keys/
+data/
+backups/
+artex-docker/keys/
+artex-docker/data/
+artex-docker/backups/
+scopesentry-docker/data/
+
+# Prebuilt release binary (54 MB linux/arm64; remove line to track)
+/artex
+
+# Logs & temporary files
+*.log
+artex.log
+*.tmp
+*.swp
+*~
+
+# Downloaded / merged wordlist scratch outputs (wordlists/fetch-seclists.sh)
+wordlists/.cache/
+wordlists/upstream/
+wordlists/seclists/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

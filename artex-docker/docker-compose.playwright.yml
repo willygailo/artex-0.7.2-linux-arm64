@@ -1,0 +1,23 @@
+services:
+  playwright-mcp:
+    image: ghcr.io/baarai/artex:${ARTEX_IMAGE_TAG:-0.7.2}
+    entrypoint: ["playwright-mcp"]
+    command:
+      - "--headless"
+      - "--browser"
+      - "chromium"
+      - "--no-sandbox"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8931"
+      - "--isolated"
+      - "--allowed-hosts"
+      - "playwright-mcp:8931,localhost:8931,127.0.0.1:8931"
+    security_opt:
+      - "no-new-privileges:true"
+    init: true
+    mem_limit: 1536m
+    shm_size: 256m
+    # No host ports published — only reachable inside the Compose network.
+    restart: unless-stopped
