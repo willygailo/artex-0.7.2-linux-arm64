@@ -10,7 +10,7 @@
 Self-hosted multi-agent offensive security. A planner explores, workers run real tools,
 and every finding stays bound to the assets and HTTP traffic that prove it.
 
-[![Release](https://badgen.net/github/release/BaaRai/ARTEX?label=release&color=6b34db)](https://github.com/BaaRai/ARTEX/releases)
+[![Release](https://img.shields.io/github/v/release/willygailo/artex-0.7.2-linux-arm64?label=release&color=6b34db)](https://github.com/willygailo/artex-0.7.2-linux-arm64/releases)
 [![License](https://img.shields.io/github/license/BaaRai/ARTEX?color=6b34db)](https://github.com/BaaRai/ARTEX/blob/main/LICENSE)
 [![X](web/public/x-badge.svg)](https://x.com/racem_m3lm)
 [![CI](https://github.com/BaaRai/ARTEX/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/BaaRai/ARTEX/actions/workflows/ci.yml)
