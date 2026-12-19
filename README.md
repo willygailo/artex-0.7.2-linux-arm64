@@ -11,13 +11,13 @@ Self-hosted multi-agent offensive security. A planner explores, workers run real
 and every finding stays bound to the assets and HTTP traffic that prove it.
 
 [![Release](https://badgen.net/github/release/BaaRai/ARTEX?label=release&color=6b34db)](https://github.com/BaaRai/ARTEX/releases)
-[![License](https://img.shields.io/github/license/BaaRai/ARTEX?color=6b34db)](LICENSE)
+[![License](https://img.shields.io/github/license/BaaRai/ARTEX?color=6b34db)](https://github.com/BaaRai/ARTEX/blob/main/LICENSE)
 [![X](web/public/x-badge.svg)](https://x.com/racem_m3lm)
 [![CI](https://github.com/BaaRai/ARTEX/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/BaaRai/ARTEX/actions/workflows/ci.yml)
-[![Go](https://img.shields.io/github/go-mod/go-version/BaaRai/ARTEX?color=6b34db)](go.mod)
+[![Go](https://img.shields.io/github/go-mod/go-version/BaaRai/ARTEX?color=6b34db)](https://github.com/BaaRai/ARTEX/blob/main/go.mod)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20server-5865F2?logo=discord&logoColor=white)](https://discord.gg/VKyvMTcgXh)
 
-[Quick start](#quick-start) · [Install guide](INSTALL.md) · [Screenshots](#screenshots) · [How it works](#how-it-works) · [Installation](#installation) · [Configuration](#configuration) · [Security](SECURITY.md)
+[Quick start](#quick-start) · [Step-by-step setup](W-Instalition.md) · [Docker Run](artex-docker/Docker-Run.md) · [Updates](#option-1-one-click-update-script) · [Release v0.7.2](https://github.com/willygailo/artex-0.7.2-linux-arm64/releases/tag/v0.7.2) · [Screenshots](#screenshots) · [How it works](#how-it-works) · [Configuration](#configuration) · [Security](https://github.com/BaaRai/ARTEX/blob/main/SECURITY.md)
 
 [![Join us on Discord](https://img.shields.io/badge/JOIN%20US%20ON-DISCORD-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/VKyvMTcgXh) [![Follow me on X](web/public/x-badge-big.svg)](https://x.com/racem_m3lm)
 
@@ -44,42 +44,55 @@ justify it, and every autonomous action passes through scope rules, approval gat
 
 ---
 
-> **Installing ARTEX for the first time?** [INSTALL.md](INSTALL.md) has the three-command Docker
-> setup, the first login with the setup token, and fixes for the most common installation errors.
+> **Installing this Docker bundle for the first time?** Follow [W-Instalition.md](W-Instalition.md)
+> for the complete step-by-step setup (**ARTEX `0.7.2`** + **Playwright `browser` HTTP MCP** +
+> **ScopeSentry `v1.9.4`**). For daily start/stop/reboot commands see
+> [artex-docker/Docker-Run.md](artex-docker/Docker-Run.md). *(Upstream reference:
+> [INSTALL.md](https://github.com/BaaRai/ARTEX/blob/main/INSTALL.md).)*
 
 ## Quick start
 
-```bash
-git clone https://github.com/BaaRai/ARTEX.git
-cd ARTEX
-cp .env.example .env            # set POSTGRES_PASSWORD, ARTEX_RUNNER_TOKEN (and optionally an LLM key)
-docker compose build artex artex-runner
-docker compose --profile build-only build artex-worker artex-egress-proxy
-docker compose up -d            # starts PostgreSQL, the panel and the runner
-```
-
-The `artex-worker` and `artex-egress-proxy` images are build-only services: the runner
-instantiates them per task from the Docker socket, and a plain `docker compose up -d --build`
-does not build them, so the first task of a fresh install would fail with
-`No such image: artex-egress-proxy:local` (#900).
-
-Open **http://localhost:8787**. On the first visit `/setup` asks for the one-time setup token
-printed at startup:
+Prebuilt multi-arch Docker setup (`linux/amd64`, `linux/arm64`) with **no checkout build required**:
 
 ```bash
-docker compose logs artex | grep "Setup token"
+git clone https://github.com/willygailo/artex-0.7.2-linux-arm64.git
+cd artex-0.7.2-linux-arm64
+
+# 1. Configure & start ARTEX + Playwright browser MCP sidecar
+cd artex-docker
+cp .env.example .env            # set POSTGRES_PASSWORD, ARTEX_RUNNER_TOKEN, ARTEX_IMAGE_TAG=0.7.2
+chmod 600 .env
+docker compose -f docker-compose.ghcr.yml --profile build-only pull
+docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml up -d
+
+# 2. (Optional) Start ScopeSentry companion stack (start ARTEX first)
+cd ../scopesentry-docker
+cp .env.example .env            # set MONGO_INITDB_ROOT_PASSWORD, REDIS_PASSWORD
+chmod 600 .env
+docker compose -f docker-compose.yml up -d
 ```
 
-> **On Docker Desktop for Windows or macOS**, add the Desktop overlay so agent isolation holds:
-> run the two build commands above, then start with
-> `docker compose -f docker-compose.yml -f docker-compose.desktop.yml up -d`. Without it the
-> `artex` container crash-loops on the isolation self-test. See
-> [Docker Desktop on Windows and macOS](#docker-desktop-on-windows-and-macos).
+The `--profile build-only` pull is required: `artex-worker` and `artex-egress-proxy` are
+instantiated per task by `artex-runner`, and a plain pull skips them (causing the first task
+to fail with `No such image`).
 
-> Multi-arch release images (`linux/amd64`, `linux/arm64`) are published to GitHub Container
-> Registry at `ghcr.io/baarai/artex`; `0.7.1` and later pull anonymously. For pulling the
-> prebuilt image and all other installation paths (script, binaries, source, release archives),
-> see [Installation](#installation).
+| Service | Address | Notes |
+| :--- | :--- | :--- |
+| **ARTEX Web UI** | http://localhost:8787 | Get first-run token: `docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml logs artex \| grep "Setup token"` |
+| **Recording Proxy** | `http://127.0.0.1:8788` | MITM traffic capture proxy |
+| **Playwright `browser` MCP** | `http://playwright-mcp:8931/mcp` | Internal only (`http (remote)` in MCP settings, 25 tools) |
+| **ScopeSentry Web UI** | http://localhost:8082 | Optional; initial password printed in `docker logs scope-sentry` |
+| **ScopeSentry MCP** | `http://scope-sentry:8082/mcp` | Internal only (`http (remote)` + `X-API-Key=ssk_<key>`) |
+
+> **Updating from upstream:** Use [`./update.sh`](update.sh) (`check`, `backup`, `artex <tag>`,
+> `scopesentry`, `sync-files`, `all`). Do **not** `git pull` from `BaaRai/ARTEX`, since this
+> repository uses prebuilt GHCR images and has its own Git history.
+>
+> **On Docker Desktop for Windows or macOS**, add `-f docker-compose.desktop.yml` to ARTEX Compose
+> commands so agent isolation holds. See [Docker Desktop on Windows and macOS](#docker-desktop-on-windows-and-macos).
+>
+> **Prebuilt Release Archive:** Download `artex-0.7.2-linux-arm64.zip` + `SHA256SUMS` from
+> [Releases (`v0.7.2`)](https://github.com/willygailo/artex-0.7.2-linux-arm64/releases/tag/v0.7.2).
 
 ---
 
@@ -112,30 +125,30 @@ the ordered `llm_profile_ids`. Omitting `llm_rotate` on an update preserves its 
 
 | Tasks | Findings |
 | :---: | :---: |
-| ![Tasks](screenshots/tasks.png) | ![Findings](screenshots/findings.png) |
+| ![Tasks](https://raw.githubusercontent.com/BaaRai/ARTEX/main/screenshots/tasks.png) | ![Findings](https://raw.githubusercontent.com/BaaRai/ARTEX/main/screenshots/findings.png) |
 
 | Task execution: sessions and tool calls | Exploration graph |
 | :---: | :---: |
-| ![Execution](screenshots/sessions.png) | ![Exploration graph](screenshots/graph.png) |
+| ![Execution](https://raw.githubusercontent.com/BaaRai/ARTEX/main/screenshots/sessions.png) | ![Exploration graph](https://raw.githubusercontent.com/BaaRai/ARTEX/main/screenshots/graph.png) |
 
 | Asset coverage graph | Traffic recording |
 | :---: | :---: |
-| ![Asset coverage graph](screenshots/assets_test.png) | ![Traffic](screenshots/traffic.png) |
+| ![Asset coverage graph](https://raw.githubusercontent.com/BaaRai/ARTEX/main/screenshots/assets_test.png) | ![Traffic](https://raw.githubusercontent.com/BaaRai/ARTEX/main/screenshots/traffic.png) |
 
 | Human-in-the-loop chat | Interception approvals |
 | :---: | :---: |
-| ![Chat](screenshots/chat.png) | ![Interception](screenshots/intercept.png) |
+| ![Chat](https://raw.githubusercontent.com/BaaRai/ARTEX/main/screenshots/chat.png) | ![Interception](https://raw.githubusercontent.com/BaaRai/ARTEX/main/screenshots/intercept.png) |
 
 <details>
 <summary>More screenshots (assets, agents, LLM, logs)</summary>
 
 | Assets | Agent management |
 | :---: | :---: |
-| ![Assets](screenshots/assets.png) | ![Agent](screenshots/agents.png) |
+| ![Assets](https://raw.githubusercontent.com/BaaRai/ARTEX/main/screenshots/assets.png) | ![Agent](https://raw.githubusercontent.com/BaaRai/ARTEX/main/screenshots/agents.png) |
 
 | LLM configuration | Backend logs |
 | :---: | :---: |
-| ![LLM](screenshots/llm.png) | ![Logs](screenshots/logs.png) |
+| ![LLM](https://raw.githubusercontent.com/BaaRai/ARTEX/main/screenshots/llm.png) | ![Logs](https://raw.githubusercontent.com/BaaRai/ARTEX/main/screenshots/logs.png) |
 
 </details>
 
@@ -238,7 +251,7 @@ worker remains confined to the intent it claimed.
 - **Recording MITM proxy** (`:8788`) with a generated CA: every Bash/HTTP tool call is traced, and
   request/response evidence can be bound to a finding. In sandbox mode a worker's proxied HTTP(S)
   traffic is recorded too: the task's egress proxy checks each request against the task scope, then
-  hands it to the recording proxy ([docs/SANDBOX.md](docs/SANDBOX.md#traffic-capture-of-worker-commands)).
+  hands it to the recording proxy ([docs/SANDBOX.md](https://github.com/BaaRai/ARTEX/blob/main/docs/SANDBOX.md#traffic-capture-of-worker-commands)).
 - **Browser extension** (`extension/`) for authenticated targets: log in once (captcha, email OTP,
   2FA included), capture the session, and the requests/responses land in the same traffic store.
 
@@ -364,7 +377,7 @@ worker remains confined to the intent it claimed.
   prompt/playbook material.
 - **Optional Ghidra static analysis**: a self-hosted sidecar gives the agent `ghidra_*` tools to
   decompile functions, extract strings and rank attack surface in native binaries; see
-  [`docs/ghidra.md`](docs/ghidra.md).
+  [`docs/ghidra.md`](https://github.com/BaaRai/ARTEX/blob/main/docs/ghidra.md).
 - **Web search**: the agent's search tool uses Brave, Tavily or the opt-in Keenable backend,
   configured in **System → Settings** with the key encrypted at rest; search can also egress
   through its own proxy.
@@ -573,7 +586,7 @@ The opt-in overlay starts the digest-pinned `ghidra-headless-rest` image on an i
 `internal: true` Compose network (no host port, no outbound egress, `read_only`, `cap_drop: ALL`,
 `no-new-privileges`, `pids_limit`/`mem_limit`/`cpus`) and attaches `artex` to both `default` and
 `ghidra-internal` (`ARTEX_GHIDRA_URL=http://ghidra:9090`). Without the overlay nothing changes and
-the tools report that the service is not configured. See [`docs/ghidra.md`](docs/ghidra.md) for the
+the tools report that the service is not configured. See [`docs/ghidra.md`](https://github.com/BaaRai/ARTEX/blob/main/docs/ghidra.md) for the
 trust boundary, tool list, resource use and troubleshooting.
 
 ### Option 3: prebuilt binaries (Releases)
@@ -651,7 +664,7 @@ runtime supports it.
 "LLM Configuration" page, which can also add a local Ollama server as a keyless provider (format
 "Ollama", default base URL `http://127.0.0.1:11434/v1`). Optional:
 `ARTEX_LLM_PROVIDER` (`anthropic | openai | openai-responses | ollama | bedrock-gateway`), `ARTEX_LLM_MODEL`,
-`ARTEX_LLM_BASE_URL`, `ARTEX_LLM_PROXY`. The model list and the connection test only reach public addresses; to test a local server, add its exact `host:port` to `ARTEX_LLM_PRIVATE_ENDPOINTS` (comma-separated, for example `host.docker.internal:11434`). On a self-hosted model, see [docs/local-models.md](docs/local-models.md) for the four settings that decide whether a task can finish by proof.
+`ARTEX_LLM_BASE_URL`, `ARTEX_LLM_PROXY`. The model list and the connection test only reach public addresses; to test a local server, add its exact `host:port` to `ARTEX_LLM_PRIVATE_ENDPOINTS` (comma-separated, for example `host.docker.internal:11434`). On a self-hosted model, see [docs/local-models.md](https://github.com/BaaRai/ARTEX/blob/main/docs/local-models.md) for the four settings that decide whether a task can finish by proof.
 
 **Base URL gotcha**: for the Anthropic format, enter the host **without** `/v1` (for example
 `https://api.anthropic.com`); ARTEX appends `/v1/messages`. OpenAI-format providers append
@@ -701,7 +714,7 @@ For environment-based setup, set `ARTEX_LLM_PROVIDER=bedrock-gateway`,
 **Task archive storage**: local disk by default. Set `ARTEX_ARCHIVE_STORAGE=s3` to
 store cold task packages in an S3-compatible bucket and release their local
 package space after verification. Existing local archives remain usable. See
-[Task archive storage](docs/task-archive-storage.md) for configuration, permissions,
+[Task archive storage](https://github.com/BaaRai/ARTEX/blob/main/docs/task-archive-storage.md) for configuration, permissions,
 integrity checks, temporary disk requirements and recovery.
 
 **Concurrency**: work agents per task, in "System Settings" (default 3).
@@ -773,7 +786,7 @@ instead of falling back to a public resolver.
 
 **Scanner User-Agent (opt-in per task)** adds a stable ARTEX User-Agent to supported
 target requests so defenders can correlate them with an approved assessment. See the
-[configuration and WAF triage guide](docs/scanner-user-agent.md).
+[configuration and WAF triage guide](https://github.com/BaaRai/ARTEX/blob/main/docs/scanner-user-agent.md).
 
 **Low-and-slow agent guidance (off by default)**: when a noise profile is set, the planner, worker,
 main agent and chat agents receive a code-owned prompt block with the profile's per-host limits and
@@ -866,7 +879,7 @@ Moving PostgreSQL to an external host does **not** move the runtime `data/` dire
 disk. `data/` still stores spilled HTTP/TCP traffic blobs (`data/traffic/_blobs`), LLM
 transcripts, task working files, and local task archives, so heavy workloads can still fill the
 host disk if `data/` is on a small volume. Mount `data/` on a suitably sized volume, and consider
-setting `ARTEX_ARCHIVE_STORAGE=s3` (see [Task archive storage](docs/task-archive-storage.md)) to
+setting `ARTEX_ARCHIVE_STORAGE=s3` (see [Task archive storage](https://github.com/BaaRai/ARTEX/blob/main/docs/task-archive-storage.md)) to
 offload cold task archives to object storage.
 
 ### Reverse proxy deployment (HTTPS / exposing only 443)
@@ -970,7 +983,7 @@ content before sharing.
 
 ### Reviewing a published vulnerability advisory
 
-See [Reviewing a published vulnerability advisory](docs/operator-advisory-review.md) for the
+See [Reviewing a published vulnerability advisory](https://github.com/BaaRai/ARTEX/blob/main/docs/operator-advisory-review.md) for the
 CVE and GHSA review workflow.
 
 ### Backups
@@ -1058,14 +1071,20 @@ Your data is unaffected: `./data`, the `pgdata` volume and `./skills` are not pa
 
 #### Option 1: one-click update script
 
+Use [`./update.sh`](update.sh) from the repository root (do **not** `git pull` from
+`BaaRai/ARTEX`, since this repository tracks the prebuilt GHCR Docker bundle):
+
 ```bash
-cd ARTEX
-./update.sh
+./update.sh check            # Read-only check of upstream releases & Compose diffs
+./update.sh backup           # Back up Postgres DB + artex-docker/keys/ to ./backups/
+./update.sh artex 0.7.3      # Backup, bump ARTEX_IMAGE_TAG, pull (--profile build-only) & restart
+./update.sh scopesentry      # Pull latest ScopeSentry & restart (keeps RAM limits & artex-net)
+./update.sh sync-files       # Diff & merge upstream docker-compose.ghcr.yml / .env.example
+./update.sh all              # Run check, artex (includes backup), and scopesentry
 ```
 
-The script optionally `git pull`s, then offers **① Docker update** (rebuilds the panel, runner and
-sandbox images, then recreates `artex` and `artex-runner`) or **② local build update** (rebuild the
-frontend static assets, then recompile `./artex`; restart the process for it to take effect).
+See [W-Instalition.md](W-Instalition.md) and [artex-docker/Docker-Run.md](artex-docker/Docker-Run.md)
+for full details.
 
 #### Option 2: Docker (Compose or GHCR image)
 
@@ -1192,15 +1211,15 @@ flowchart TB
 | **Supporting** | Recording MITM proxy, approval gate, async enrichment, MCP/skills/memory/report |
 
 For the code-level map (execution flow, trust boundaries, decisions) see
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); for startup, configuration precedence,
-backup and key rotation see [docs/OPS.md](docs/OPS.md).
+[docs/ARCHITECTURE.md](https://github.com/BaaRai/ARTEX/blob/main/docs/ARCHITECTURE.md); for startup, configuration precedence,
+backup and key rotation see [docs/OPS.md](https://github.com/BaaRai/ARTEX/blob/main/docs/OPS.md).
 
 ---
 
 ## Security
 
 Please report vulnerabilities privately through GitHub Security Advisories; see
-[SECURITY.md](SECURITY.md).
+[SECURITY.md](https://github.com/BaaRai/ARTEX/blob/main/SECURITY.md).
 
 Operational security properties:
 
@@ -1222,7 +1241,7 @@ Operational security properties:
 
 ## About this project
 
-This repository is the actively maintained community continuation of ARTEX, originally by [Autumn-27](https://github.com/Autumn-27). It diverges from the original with its own features and fixes, tracked in [CHANGELOG.md](CHANGELOG.md), under the same AGPL-3.0 license. The original repository is no longer public, so the link points to the author profile.
+This repository is the actively maintained community continuation of ARTEX, originally by [Autumn-27](https://github.com/Autumn-27). It diverges from the original with its own features and fixes, tracked in [CHANGELOG.md](https://github.com/BaaRai/ARTEX/blob/main/CHANGELOG.md), under the same AGPL-3.0 license. The original repository is no longer public, so the link points to the author profile.
 
 ---
 
@@ -1238,7 +1257,7 @@ This repository is the actively maintained community continuation of ARTEX, orig
 ### Open source license
 
 This project is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)**; see the
-[LICENSE](LICENSE) file for the full terms.
+[LICENSE](https://github.com/BaaRai/ARTEX/blob/main/LICENSE) file for the full terms.
 
 Anyone may use, modify and distribute this project, but **derivative works must also be open-sourced
 under AGPL-3.0**; in particular, **if you modify this project and provide it to users over a
@@ -1322,5 +1341,5 @@ docker compose -f docker-compose.ghcr.yml up -d
 `docker-compose.sandbox.yml` remains as a compatibility overlay for existing
 commands; it is no longer required.
 
-See [`docs/SANDBOX.md`](docs/SANDBOX.md) for the runner API, per-task internal
+See [`docs/SANDBOX.md`](https://github.com/BaaRai/ARTEX/blob/main/docs/SANDBOX.md) for the runner API, per-task internal
 network, HTTP/SOCKS5 egress allowlist proxy, and security boundary.
