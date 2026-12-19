@@ -312,13 +312,29 @@ cd ../artex-docker
 docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml down
 ```
 
-- **Updating ARTEX images:**
+- **Updating from upstream (`./update.sh`):**
+
+> **Important:** Do **not** run `git pull` from `BaaRai/ARTEX` — this repo uses the prebuilt GHCR images and has its own git history. Use [`update.sh`](update.sh) instead.
 
 ```bash
-cd artex-docker
-docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml --profile build-only pull
-docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml up -d
+# Check latest GitHub releases + diff upstream Compose templates (read-only)
+./update.sh check
+
+# Back up Postgres DB + artex-docker/keys/ to ./backups/ (git-ignored)
+./update.sh backup
+
+# Upgrade ARTEX + runner + worker + egress-proxy + playwright-mcp to a new tag
+# (runs backup first, then pulls with --profile build-only and recreates stack)
+./update.sh artex 0.7.3
+
+# Upgrade ScopeSentry (keeps custom RAM limits & artex-net)
+./update.sh scopesentry
+
+# Diff & merge latest docker-compose.ghcr.yml / .env.example (saves .bak)
+./update.sh sync-files
 ```
+
+*(Tip: `ARTEX_UPDATE_CHECK=1` in `artex-docker/.env` shows a dismissible banner in the ARTEX Web UI whenever a newer GitHub release is published.)*
 
 ---
 

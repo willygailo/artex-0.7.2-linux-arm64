@@ -25,6 +25,7 @@ artex.log
 *.tmp
 *.swp
 *~
+*.bak
 
 # Downloaded / merged wordlist scratch outputs (wordlists/fetch-seclists.sh)
 wordlists/.cache/

@@ -39,9 +39,20 @@ docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml up -d
 docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml restart artex
 ```
 
-## Update Images
+## Update Images (Upstream)
 
-After changing `ARTEX_IMAGE_TAG` in `.env` (or to update a floating tag like `latest`):
+From the repository root, use `update.sh` (do **not** `git pull` from `BaaRai/ARTEX`):
+
+```bash
+cd /home/willygailo/artex-0.7.2-linux-arm64
+./update.sh check            # compare local vs latest releases & Compose diffs
+./update.sh backup           # back up Postgres DB + keys/ to ./backups/
+./update.sh artex 0.7.3      # backup, bump ARTEX_IMAGE_TAG, pull (--profile build-only) & restart
+./update.sh scopesentry      # pull latest ScopeSentry & restart (keeps RAM limits)
+./update.sh sync-files       # diff & update upstream docker-compose.ghcr.yml / .env.example
+```
+
+Or manually after editing `ARTEX_IMAGE_TAG` in `.env`:
 
 ```bash
 # --profile build-only also updates artex-worker and artex-egress-proxy
