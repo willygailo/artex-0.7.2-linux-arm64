@@ -1,0 +1,354 @@
+# ARTEX Prompt Library (`prompt.md`)
+
+> **Authorized Use Only:** Gamitin lamang ito sa mga sistema, domain, IP, API, o source code na **pag-aari mo** o may **malinaw na written authorization** kang i-assess.
+>
+> **Paano gamitin:** Palitan ang bawat `{ blank }` ng iyong authorized target URL, domain, IP, project ID, repo path, o artifact path bago i-paste sa ARTEX. Laging i-enable ang scope rules, approval gates, at recording proxy ng ARTEX bago magpatakbo ng task.
+
+---
+
+## 0. Standard Scope & Safety Preamble (Optional Header)
+
+Pwede mong i-paste ito sa taas ng kahit anong prompt para siguradong hindi lumampas sa scope ang agent:
+
+```text
+Authorization & Scope Rules:
+- Authorized target(s): { blank }
+- Out-of-scope / excluded assets: { blank }
+- Mode: Non-destructive assessment only (no DoS, no brute-force, no data exfiltration, no destructive writes or state deletion).
+- Route HTTP requests through the ARTEX recording proxy when available.
+- Respect rate limits and pause for operator approval before any intrusive or state-changing action.
+- Ground every finding in verifiable evidence (exact request/response or file:line references) using `finding-evidence`.
+```
+
+---
+
+## 1. Breadth-First Recon & Asset Discovery (`bbot-recon`)
+
+```text
+Perform authorized breadth-first reconnaissance and asset discovery for target: { blank }
+
+Objectives:
+1. Use the `bbot-recon` skill under strict scope rules and program rate limits.
+2. Enumerate in-scope subdomains, live HTTP/HTTPS services, technologies, IP/ASN mappings, and exposed public endpoints.
+3. Identify potential subdomain-takeover risks (DNS/CNAME hygiene issues only — do not claim or register any resource).
+4. Record all discovered assets and facts cleanly into the ARTEX asset graph and exploration graph.
+5. Summarize high-priority assets for manual review, noting any out-of-scope items that were intentionally excluded.
+
+Constraints:
+- Target: { blank }
+- Excluded hosts: { blank }
+- Non-destructive discovery only; do not perform aggressive scanning or exploitation.
+```
+
+---
+
+## 2. ScopeSentry: Two-Stage Root Domain Inventory (`scopesentry` MCP)
+
+Gamitin ito kapag may online `scopesentry-scan` node at gusto mong gamitin ang ScopeSentry MCP (`mcp__scopesentry__*`) sa tamang two-stage workflow.
+
+```text
+Use the `scopesentry` skill and `mcp__scopesentry__*` tools to run a two-stage authorized asset inventory for root domain(s): { blank }
+
+ScopeSentry settings:
+- Target root domain(s): { blank }
+- Project name (or existing Project ObjectID): { blank }
+- Scan node name: { blank }
+
+Workflow:
+1. Call `mcp__scopesentry__list_nodes` and `mcp__scopesentry__list_projects` to confirm the node is online and resolve the Project ObjectID.
+2. Stage 1 (subdomain discovery only): create or select a template using `SubdomainScan` and `SubdomainSecurity`, then create a scan task with `targetSource: "general"`. Wait via `get_task` until complete.
+3. Stage 2 (follow-up mapping): create a second task with `targetSource: "subdomain"` and `search: "task==\"<stage-1-task-name>\""` using port/asset mapping and safe vulnerability templates (no destructive checks).
+4. Summarize asset counts using `mcp__scopesentry__count_assets` by type (`subdomain`, `asset`, `IPAsset`, `vulnerability`, `SubdomainTakerResult`) and highlight the top items to investigate in ARTEX.
+```
+
+---
+
+## 3. ScopeSentry: Read-Only Asset Query & Triage (`scopesentry` MCP)
+
+```text
+Use the `scopesentry` skill to query and triage existing scan results without launching new scans.
+
+Filter:
+- Project ObjectID: { blank }
+- Focus domain / IP prefix: { blank }
+
+Tasks:
+1. Use `mcp__scopesentry__list_projects` / `list_projects_data` if needed to confirm the Project ObjectID (always pass ObjectID in `filter.project`).
+2. Use `mcp__scopesentry__count_assets` for totals across `asset`, `subdomain`, `DirScanResult`, `SensitiveResult`, `UrlScan`, and `vulnerability`.
+3. List notable findings using `mcp__scopesentry__list_assets` (prefer indexed `==` or `^` prefix search operators).
+4. Retrieve details via `mcp__scopesentry__get_asset_detail` for high/critical items and summarize remediation priorities and recommended manual verification steps.
+```
+
+---
+
+## 4. ScopeSentry: Create Template with Staged Custom Plugins (`scopesentry` MCP)
+
+Para sa mga staged plugins sa `scopesentry-docker/plugins/` (Option A safe subset).
+
+```text
+Use the `scopesentry` skill to inspect available plugins and create a reusable, non-destructive scan template.
+
+Parameters:
+- Template name: { blank }
+- Target scope notes: { blank }
+
+Tasks:
+1. Call `mcp__scopesentry__list_plugin_modules` and `mcp__scopesentry__list_plugins` to discover available built-in and custom plugins (check for `SkipSameIP`, `WafIpCheck`, `Findomain`, `go-dork`, and `AI-Infra-Guard` if uploaded).
+2. Create a scan template via `mcp__scopesentry__create_scan_template` that enables safe discovery and screening modules only (use low/safe concurrency and skip destructive plugins).
+3. Return the created template ObjectID, exact module-to-plugin mapping, and recommended parameters before launching any scan task.
+```
+
+---
+
+## 5. API Endpoint Discovery & Inventory (`api-recon`)
+
+```text
+Use the `api-recon` skill to collect and catalog the API surface of the authorized target: { blank }
+
+Objectives:
+1. Discover REST, GraphQL, WebSocket, and SOAP endpoints exposed by the web application, frontend JavaScript bundles, OpenAPI/Swagger specs, and recorded proxy traffic.
+2. Group endpoints by base path, HTTP method, authentication requirement (public vs. authenticated), and observed parameters.
+3. Anchor discovered endpoints to the ARTEX asset graph and save confirmed observations via `record_fact`.
+4. Output a clean API inventory table and flag any undocumented, deprecated, or overly verbose endpoints for security review.
+
+Constraints:
+- Target: { blank }
+- Non-destructive read/discovery only. Do not send state-changing requests to production resources without approval.
+```
+
+---
+
+## 6. API Security & Configuration Review (`api-security`)
+
+```text
+Use the `api-security` skill to conduct an authorized, non-destructive security review of the API at: { blank }
+
+Review Areas:
+1. Authentication & session controls (token validation, expiry, missing auth checks, JWT/OAuth configuration hygiene).
+2. Authorization boundaries (verify object-level and function-level access control using operator-provided test accounts only).
+3. Data exposure & schema hygiene (excessive fields in responses, verbose error messages, debug metadata, CORS policy).
+4. Input handling & rate-limit policy review (validate whether expected controls are enforced cleanly).
+5. Record confirmed issues with verbatim evidence via `finding-evidence`, including clear severity rationale and concrete remediation guidance.
+
+Constraints:
+- Target: { blank }
+- Authorized test account A (if applicable): { blank }
+- Authorized test account B (if applicable): { blank }
+- Stop and ask before any write/delete test action; do not access third-party user data.
+```
+
+---
+
+## 7. Nuclei Template Screening (`nuclei-scan`)
+
+```text
+Use the `nuclei-scan` skill to run a safe, policy-compliant template scan against the authorized target: { blank }
+
+Parameters:
+- Target URL/host list: { blank }
+- Allowed severity levels (e.g., info,low,medium,high,critical): { blank }
+- Excluded tags (keep non-destructive): dos,fuzz,intrusive,brute-force
+- Max rate limit: { blank }
+
+Objectives:
+1. Route scan traffic through ARTEX's recording proxy and verify all targets are strictly in scope.
+2. Detect technology fingerprints, misconfigurations, exposures, TLS/header weaknesses, and known CVE signatures.
+3. Ingest output with `ingest_scan_output` (`nuclei-jsonl`) so results become verifiable facts.
+4. Manually validate potential findings before reporting; filter out false positives and bind confirmed findings to captured traffic using `finding-evidence`.
+```
+
+---
+
+## 8. Interactive Web App & Auth Flow Review (`browser` MCP / `playwright-cli`)
+
+```text
+Use the `browser` MCP tools (or `playwright-cli` skill) to inspect the authorized web application at: { blank }
+
+Objectives:
+1. Navigate the primary user workflows, login/session flow, forms, and navigation menus while respecting scope boundaries.
+2. Capture snapshots of key pages and note client-side routing, API calls triggered by the UI, security headers, cookie flags (`HttpOnly`, `Secure`, `SameSite`), and exposed debug/admin references.
+3. Check for common UI/session misconfigurations (e.g., unauthenticated access to internal views, insecure redirects, sensitive data stored in `localStorage`/`sessionStorage`).
+4. Summarize findings and bind evidence to captured ARTEX proxy traffic.
+
+Constraints:
+- Target URL: { blank }
+- Do not submit destructive actions, trigger mass emails/notifications, or store real credentials in reports.
+```
+
+---
+
+## 9. Web Application Security Baseline Assessment (General)
+
+```text
+Conduct an authorized, non-destructive web security baseline assessment for: { blank }
+
+Scope:
+- Primary target: { blank }
+- Additional in-scope hosts: { blank }
+- Out-of-scope: { blank }
+
+Review Checklist:
+1. Surface & stack summary (server headers, frameworks, third-party scripts, robots.txt/sitemap, security.txt).
+2. Transport & header hygiene (HTTPS enforcement, HSTS, CSP, X-Content-Type-Options, Referrer-Policy, CORS).
+3. Authentication, session management, and access-control architecture review.
+4. Publicly exposed configuration files, backup artifacts, directory listings, or verbose stack traces.
+5. Prioritize findings by real-world impact, bind verified evidence via `finding-evidence`, and provide actionable remediation steps for each item.
+```
+
+---
+
+## 10. White-Box Source Code Security Audit (`codeaudit`)
+
+```text
+Use the `codeaudit` skill to perform a defensive white-box security review of the authorized codebase at: { blank }
+
+Objectives:
+1. Map the repository layout, entry points, authentication/authorization middleware, and trust boundaries.
+2. Trace untrusted inputs to sensitive operations (database queries, templating/rendering, file paths, command invocations, deserialization, URL fetchers).
+3. Identify security defects, missing validation, insecure defaults, and hardcoded secrets.
+4. For every confirmed issue, provide: exact `file:line`, root cause, impact assessment, minimal verification notes (no weaponized payloads), and a recommended secure fix/patch.
+5. Separate confirmed issues from unverified hypotheses requiring runtime confirmation.
+```
+
+---
+
+## 11. SAST, SCA & Secret Scanning (`gsc-sast`)
+
+```text
+Use the `gsc-sast` skill to run SAST, dependency vulnerability (SCA), and secret scanning on: { blank }
+
+Objectives:
+1. Scan source files, dependency manifests, lockfiles, and build configs.
+2. Triage all reported findings: confirm reachability, eliminate false positives, and flag any exposed credentials (recommend immediate rotation — redact secret values in the report).
+3. Group results by severity (Critical / High / Medium / Low) with exact file locations, affected dependency versions, and upgrade/remediation guidance.
+```
+
+---
+
+## 12. Third-Party Code & Dependency Review (`third-party-code-review`)
+
+```text
+Use the `third-party-code-review` skill to pre-audit this external repository, script, plugin, or package before installing or running it: { blank }
+
+Objectives:
+1. Inspect installation hooks, build scripts, shell commands, network calls, dynamic code execution, and binary downloads.
+2. Check for plaintext HTTP downloads, missing checksum verification, hardcoded credentials, overly broad file/process permissions, and suspicious obfuscation.
+3. Produce a clear Go / Conditional / Do-Not-Use verdict with exact file/line citations and safer alternatives if risks are found.
+```
+
+---
+
+## 13. Defensive Binary & Package Inspection (`ghidra` / `rea`)
+
+```text
+Use the `rea` (or `ghidra`) skill to perform defensive static analysis of the authorized compiled artifact or package: { blank }
+
+Objectives:
+1. Identify file format, architecture, build metadata, linked libraries, and imported functions.
+2. Inventory embedded configuration values, API endpoints, update URLs, cryptographic primitives, and potential hardcoded secrets (redact actual secret values in output).
+3. Highlight risky API usage, insecure permissions/entitlements (for APK/IPA/JAR/WASM), or outdated bundled libraries.
+4. Produce a structured security review summary and hardening recommendations.
+
+Constraints:
+- Artifact path: { blank }
+- Static defensive inspection only; do not generate exploit payloads or weaponized crash inputs.
+```
+
+---
+
+## 14. Evidence Verification & Final Report (`finding-evidence`)
+
+```text
+Use the `finding-evidence` skill to audit all draft findings and produce an evidence-backed report for target: { blank }
+
+Tasks:
+1. Review every recorded fact and finding for this task.
+2. Ensure only verified vulnerabilities use `report_finding`; move unconfirmed leads to `record_fact`.
+3. Attach exact captured HTTP traffic via `bind_finding_traffic` and quote verbatim request/response evidence in `update_finding_report`.
+4. Confirm secrets, tokens, and PII are redacted where appropriate.
+5. Output a concise executive summary plus detailed technical findings ordered by severity, each with impact, evidence reference, and remediation steps.
+```
+
+---
+
+## 15. Vulnerability Retest & Remediation Verification
+
+```text
+Perform an authorized remediation retest for target: { blank }
+
+Context:
+- Previously reported finding ID / summary: { blank }
+- Fixed build / deployment version: { blank }
+
+Tasks:
+1. Re-verify only the specific previously reported behavior using minimal, non-destructive requests routed through the recording proxy.
+2. Check for regressions or incomplete fixes (e.g., fix applied on one endpoint/method but missed on an equivalent route or header).
+3. Update the finding status (`Resolved`, `Partially Resolved`, or `Still Reproducible`) with verbatim before/after evidence via `finding-evidence`.
+```
+
+---
+
+## 16. Patch Review / Root-Cause Analysis (`patch-diff` — Defensive)
+
+```text
+Use a defensive diff review workflow (`patch-diff` skill concepts) to compare two authorized versions of a component:
+- Unpatched version / commit / artifact: { blank }
+- Patched version / commit / artifact: { blank }
+
+Objectives:
+1. Identify security-relevant changes, added validation guards, and changed defaults between the two versions.
+2. Explain the root cause of the defect fixed by the patch and assess whether similar code paths remain unpatched elsewhere in the codebase.
+3. Recommend regression tests and defensive monitoring rules to verify the fix holds across deployments.
+```
+
+---
+
+## 17. Full End-to-End Authorized Assessment Workflow (Planner Goal)
+
+```text
+Goal: Conduct a comprehensive, non-destructive, authorized security assessment of { blank } and produce an evidence-backed remediation report.
+
+Scope:
+- In-scope target(s): { blank }
+- Out-of-scope: { blank }
+- Existing ScopeSentry Project ObjectID (optional): { blank }
+
+Plan Phases:
+1. Recon & surface mapping (`bbot-recon`, and `scopesentry` if configured).
+2. Endpoint & tech discovery (`api-recon`, `browser` MCP).
+3. Safe configuration & CVE template screening (`nuclei-scan`, proxy-routed, non-destructive tags only).
+4. Focused security review of high-priority endpoints (`api-security`, plus `codeaudit`/`gsc-sast` if source code is provided).
+5. Evidence verification & report finalization (`finding-evidence`).
+
+Rules:
+- Stay strictly within scope and rate limits.
+- Request operator approval before any intrusive or state-changing test.
+- No DoS, brute-force, data exfiltration, or destructive actions.
+```
+
+---
+
+## Quick Reference Table
+
+| # | Prompt Category | ARTEX Skill / MCP | Notes |
+| :-: | :--- | :--- | :--- |
+| 0 | Scope & Safety Preamble | — | Reusable rules-of-engagement header |
+| 1 | Breadth-First Recon | `bbot-recon` | Subdomains, live hosts, takeover hygiene |
+| 2 | Two-Stage Asset Inventory | `scopesentry` MCP | Requires `scopesentry-scan` running |
+| 3 | Asset Query & Triage | `scopesentry` MCP | Read-only MongoDB/asset queries |
+| 4 | Scan Template Creation | `scopesentry` MCP | Uses safe staged plugins |
+| 5 | API Endpoint Discovery | `api-recon` | Catalogs REST/GraphQL/WS/SOAP |
+| 6 | API Security Review | `api-security` | Non-destructive auth/access/config review |
+| 7 | Nuclei Template Screening | `nuclei-scan` | Safe tags, proxy-routed, JSONL ingest |
+| 8 | Interactive Browser Review | `browser` MCP / `playwright-cli` | UI, cookies, headers, session flows |
+| 9 | Web Security Baseline | General | OWASP-aligned non-destructive review |
+| 10 | White-Box Code Audit | `codeaudit` | Source review with remediation fixes |
+| 11 | SAST / SCA / Secrets | `gsc-sast` | Dependency & secret hygiene |
+| 12 | Third-Party Code Review | `third-party-code-review` | Pre-audit external code/plugins |
+| 13 | Defensive Binary Inspection | `ghidra` / `rea` | Static config/endpoint/library review |
+| 14 | Evidence & Final Report | `finding-evidence` | Verbatim traffic-bound reports |
+| 15 | Remediation Retest | `finding-evidence` | Confirm fixes & detect regressions |
+| 16 | Patch Diff Root-Cause | `patch-diff` (defensive) | Compare patched vs. unpatched code |
+| 17 | Full E2E Assessment Goal | Multi-skill | Full planner goal template |
+
+> **Omitted intentionally:** Offensive defense-evasion / EDR-bypass prompts (`edr-bypass-re`) are excluded from this ready-to-use library so all templates stay focused on authorized, non-destructive security assessment and remediation.
