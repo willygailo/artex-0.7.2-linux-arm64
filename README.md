@@ -1343,3 +1343,25 @@ commands; it is no longer required.
 
 See [`docs/SANDBOX.md`](https://github.com/BaaRai/ARTEX/blob/main/docs/SANDBOX.md) for the runner API, per-task internal
 network, HTTP/SOCKS5 egress allowlist proxy, and security boundary.
+
+---
+
+## 👨‍💻 Maintainer
+
+<div align="center">
+
+<a href="https://github.com/willygailo">
+  <img src="https://github.com/willygailo.png?size=120" width="120" height="120" alt="willygailo GitHub Avatar" style="border-radius: 50%;" />
+</a>
+
+### **[@willygailo](https://github.com/willygailo)**
+
+🛠️ Custom Docker Stack · 🧠 Skills & Prompt Library · 🔐 Authorized Security Testing
+
+[![GitHub Profile](https://img.shields.io/badge/GitHub-willygailo-181717?style=for-the-badge&logo=github)](https://github.com/willygailo)
+[![Releases](https://img.shields.io/badge/Releases-artex--0.7.2--linux--arm64-0969DA?style=for-the-badge&logo=github)](https://github.com/willygailo/artex-0.7.2-linux-arm64/releases)
+[![Issues](https://img.shields.io/badge/Issues-Report%20Bug-D73A4A?style=for-the-badge&logo=github)](https://github.com/willygailo/artex-0.7.2-linux-arm64/issues)
+
+🔗 **Maintainer URL:** [https://github.com/willygailo](https://github.com/willygailo)
+
+</div>
