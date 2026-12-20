@@ -1,0 +1,23 @@
+# Optional Compose overlay to run ARTEX tasks with the custom worker image built
+# from Dockerfile.worker — without modifying upstream docker-compose.ghcr.yml.
+#
+# Build first:
+#   docker build -t artex-worker-kali:0.7.2 -f artex-docker/Dockerfile.worker artex-docker
+#
+# Usage (from artex-docker/):
+#   docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml -f docker-compose.worker-tools.yml up -d
+#
+# To mount SHA-256-verified `--medium` wordlists read-only into every worker:
+#   1. Run `./wordlists/fetch-seclists.sh --medium` from repo root.
+#   2. Uncomment the volume + ARTEX_WORKER_EXTRA_BIND* lines below using the exact
+#      absolute host path of `<repo>/wordlists/upstream` (identity-mounted RO into
+#      artex-runner, as required by .env.example).
+
+services:
+  artex-runner:
+    environment:
+      ARTEX_WORKER_IMAGE: ${ARTEX_CUSTOM_WORKER_IMAGE:-artex-worker-kali:0.7.2}
+      # ARTEX_WORKER_EXTRA_BIND_ROOTS: /ABSOLUTE/PATH/TO/wordlists/upstream
+      # ARTEX_WORKER_EXTRA_BINDS: /ABSOLUTE/PATH/TO/wordlists/upstream:/mnt/extra/wordlists:ro
+    # volumes:
+    #   - /ABSOLUTE/PATH/TO/wordlists/upstream:/ABSOLUTE/PATH/TO/wordlists/upstream:ro

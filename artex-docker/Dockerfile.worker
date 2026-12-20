@@ -1,0 +1,61 @@
+# Optional custom ARTEX worker image adding DNS, TLS, web-enum, and hygiene CLI tools.
+# Keeps all built-in ARTEX worker binaries, /opt/nuclei-templates, /opt/bbot, and /opt/wordlists.
+#
+# Pre-check base image OS and user on your Docker host first:
+#   docker run --rm --entrypoint sh ghcr.io/baarai/artex-worker:0.7.2 -c 'id; cat /etc/os-release'
+#
+# Build (from repo root, matching your host arch amd64 or arm64):
+#   docker build -t artex-worker-kali:0.7.2 -f artex-docker/Dockerfile.worker artex-docker
+#
+# Run with the Compose overlay (leaves upstream docker-compose.ghcr.yml untouched):
+#   cd artex-docker
+#   docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml -f docker-compose.worker-tools.yml up -d
+
+ARG ARTEX_IMAGE_TAG=0.7.2
+FROM ghcr.io/baarai/artex-worker:${ARTEX_IMAGE_TAG}
+
+USER root
+
+# Install standard DNS, TLS, and web-audit packages available in the base image's apt repos.
+# Core packages fail loudly if missing; optional packages not present in the base repo are reported
+# instead of breaking the build (verify after build with `docker run --rm artex-worker-kali:0.7.2 ...`).
+RUN set -eux; \
+    if ! command -v apt-get >/dev/null 2>&1; then \
+      echo "ERROR: Base image does not use apt-get; inspect /etc/os-release and adapt package manager." >&2; \
+      exit 1; \
+    fi; \
+    export DEBIAN_FRONTEND=noninteractive; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      ca-certificates \
+      openssl \
+      jq \
+      whois; \
+    for pkg in bind9-dnsutils dnsutils; do \
+      if apt-cache show "$pkg" >/dev/null 2>&1; then \
+        apt-get install -y --no-install-recommends "$pkg"; \
+        break; \
+      fi; \
+    done; \
+    OPTIONAL_PKGS="sslscan dnsrecon wafw00f whatweb gobuster nikto fierce arjun"; \
+    for pkg in $OPTIONAL_PKGS; do \
+      if apt-cache show "$pkg" >/dev/null 2>&1; then \
+        echo "Installing optional package: $pkg"; \
+        apt-get install -y --no-install-recommends "$pkg" || echo "WARN: failed optional package $pkg"; \
+      else \
+        echo "SKIP (not in base apt repos): $pkg"; \
+      fi; \
+    done; \
+    rm -rf /var/lib/apt/lists/*
+
+# Optional third-party releases (add ONLY with pinned version + SHA-256 verification and TARGETARCH):
+# - dnsx (https://github.com/projectdiscovery/dnsx/releases)
+# - gau (https://github.com/lc/gau/releases)
+# - feroxbuster (https://github.com/epi052/feroxbuster/releases)
+# - gitleaks (https://github.com/gitleaks/gitleaks/releases)
+# - testssl.sh (https://github.com/drwetter/testssl.sh/releases)
+# Always verify checksums before extracting; never pipe remote scripts to sh.
+
+# Restore unprivileged executor UID (matches ARTEX docs / .env.example uid 10001).
+# Confirm against `docker image inspect --format '{{.Config.User}}' ghcr.io/baarai/artex-worker:0.7.2`.
+USER 10001

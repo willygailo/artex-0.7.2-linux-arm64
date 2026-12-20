@@ -328,6 +328,121 @@ Rules:
 
 ---
 
+## 18. DNS Server & Email Security Audit (`dns-audit`)
+
+```text
+Use the `dns-audit` skill to perform an authorized, read-only DNS server and domain email-security audit for: { blank }
+
+Scope:
+- Authorized domain(s): { blank }
+- Authorized authoritative nameservers (optional): { blank }
+- Resolver used / ARTEX_DNS_RESOLVERS note: { blank }
+
+Objectives:
+1. Inventory core DNS records (A, AAAA, CNAME, MX, NS, SOA, TXT, SRV, CAA), NS diversity, SOA consistency, and check for RFC1918 private IP leakage in public DNS.
+2. Perform a single read-only `AXFR` check per authoritative NS, validate DNSSEC (`DS`/`DNSKEY`/`RRSIG`), check open-recursion flag (`ra`), and detect wildcard DNS.
+3. Audit email security DNS records (`SPF`, `DMARC`, `DKIM` selectors, `MTA-STS`, `TLS-RPT`, `BIMI`).
+4. Flag any dangling CNAME / takeover leads without claiming external resources.
+5. Record baseline inventory via `record_fact` and confirmed misconfigurations via `report_finding` with verbatim `dig` output and remediation steps.
+```
+
+---
+
+## 19. Web Server, TLS/SSL & HTTP Security Headers (`web-tls-headers`)
+
+```text
+Use the `web-tls-headers` skill to assess transport security, HTTP headers, cookie flags, CORS, HTTP methods, and WAF/stack fingerprinting for: { blank }
+
+Objectives:
+1. Check HTTP->HTTPS redirect behavior, security headers (`HSTS`, `CSP`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, `COOP/COEP/CORP`), cookie attributes (`Secure`, `HttpOnly`, `SameSite`), benign CORS reflection, and `OPTIONS` methods via the `:8788` recording proxy.
+2. Inventory `robots.txt`, `sitemap.xml`, and `/.well-known/security.txt`.
+3. Inspect TLS protocols, cipher suites, certificate chain, SAN, and expiry (`openssl`, `sslscan`, or `testssl`).
+4. Fingerprint server/framework and WAF/CDN (`httpx`, `whatweb`, `wafw00f`).
+5. Bind confirmed HTTP/header findings to captured `:8788` traffic via `finding-evidence`.
+```
+
+---
+
+## 20. Web Content, VHost & Parameter Discovery (`web-content-discovery`)
+
+```text
+Use the `web-content-discovery` skill to perform rate-limited discovery on the authorized target: { blank }
+
+Parameters:
+- Target URL: { blank }
+- Wordlist dir (default `/opt/wordlists`, or `/mnt/extra/wordlists`): { blank }
+- Max rate limit (`-rate` / `-t`): { blank }
+
+Objectives:
+1. Start with passive URL discovery (`gau` / `waybackurls` / bounded `katana` if permitted).
+2. Run calibrated (`-ac` or `-fs`/`-fl`) `ffuf` passes for common paths, API segments, vhosts, and read-only `GET` parameters, keeping outputs inside `disc-out/` (relative path).
+3. Ingest `ffuf-json` output via `ingest_scan_output` instead of reading raw JSON into context.
+4. Independently verify notable exposures (backups, configs, docs) via `:8788`, redact any secret values, and bind confirmed findings via `finding-evidence`.
+```
+
+---
+
+## 21. OWASP Web Application Assessment (`web-app-testing`)
+
+```text
+Use the `web-app-testing` skill to conduct an authorized, non-destructive OWASP-aligned assessment of: { blank }
+
+Scope:
+- Target URL: { blank }
+- Authorized test account A (optional): { blank }
+- Authorized test account B (optional): { blank }
+
+Objectives:
+1. Review auth/session management, cookie flags, CSRF controls, and access boundaries using operator-provided test accounts only.
+2. Perform safe, detection-only input-validation checks (XSS reflection/encoding, SQLi/SSTI indicators with operator approval only, open redirects, host-header handling, file upload validation, cache-control headers).
+3. Use ARTEX's built-in `dnslog` for any authorized SSRF/OOB verification (no third-party OAST servers).
+4. Route all HTTP traffic through `:8788`; promote only independently reproduced findings via `finding-evidence` with remediation guidance.
+```
+
+---
+
+## 22. CMS & Framework Hygiene Audit (`cms-framework-audit`)
+
+```text
+Use the `cms-framework-audit` skill to review the detected CMS or web framework at: { blank }
+
+Detected stack (e.g., WordPress, Spring Boot, Laravel, Django, Next.js/Express): { blank }
+
+Objectives:
+1. Run non-destructive stack-specific exposure checks (e.g., `wpscan` safe enum without brute-force, Actuator/debug/log/source-map/.env checks; never download `/actuator/heapdump`).
+2. Chain a narrow, safe `nuclei-scan` pass filtered by `-tags <tech>` and ingest via `ingest_scan_output` (`nuclei-jsonl`).
+3. Confirm exposures manually through `:8788`, redact any credentials, and report findings with upgrade/hardening steps via `finding-evidence`.
+```
+
+---
+
+## 23. Safe Network & Exposed Service Recon (`network-service-recon`)
+
+```text
+Use the `network-service-recon` skill to perform authorized, non-destructive service discovery on: { blank }
+
+Objectives:
+1. Run unprivileged-safe `nmap -sT -sV -Pn` with safe/read-only NSE scripts (`banner`, `ssl-cert`, `ssl-enum-ciphers`, `dns-nsid`, `http-title`) and save outputs under `net-out/`.
+2. Triage exposed services (SSH, SMTP, FTP, SMB, DB/Cache, Docker/K8s APIs) strictly read-only — never dump data, brute-force, or run destructive/intrusive scripts.
+3. Hand off discovered web ports to `web-tls-headers` / `web-content-discovery` and DNS ports to `dns-audit`.
+4. Record service inventories via `record_fact` and verified exposures with verbatim evidence and hardening recommendations.
+```
+
+---
+
+## 24. Secrets & Credential Exposure Hygiene (`secrets-hygiene`)
+
+```text
+Use the `secrets-hygiene` skill to scan this authorized repo, exposed JS bundle directory, or artifact path for leaked credentials: { blank }
+
+Objectives:
+1. Run `gitleaks --redact`, `trufflehog --no-verification`, or redacted `ripgrep` fallback offline (do NOT test discovered secrets against live third-party APIs).
+2. Triage real secrets vs. placeholders/examples/public client IDs and keep ALL raw secret values redacted in outputs, facts, and reports.
+3. Report confirmed exposures with exact `file:line`, detector name, and rotation/cleanup remediation steps.
+```
+
+---
+
 ## Quick Reference Table
 
 | # | Prompt Category | ARTEX Skill / MCP | Notes |
@@ -350,5 +465,12 @@ Rules:
 | 15 | Remediation Retest | `finding-evidence` | Confirm fixes & detect regressions |
 | 16 | Patch Diff Root-Cause | `patch-diff` (defensive) | Compare patched vs. unpatched code |
 | 17 | Full E2E Assessment Goal | Multi-skill | Full planner goal template |
+| 18 | DNS & Email Security Audit | `dns-audit` | Records, AXFR, DNSSEC, SPF/DMARC/DKIM, CAA |
+| 19 | Web TLS & Security Headers | `web-tls-headers` | TLS/certs, HSTS/CSP/CORS, cookies, WAF |
+| 20 | Web Content & VHost Discovery | `web-content-discovery` | Rate-limited `ffuf`, vhost, params, `ffuf-json` |
+| 21 | OWASP Web App Assessment | `web-app-testing` | Safe detection-only web checks + `dnslog` |
+| 22 | CMS & Framework Hygiene | `cms-framework-audit` | WordPress safe enum, Actuator/debug, tech tags |
+| 23 | Safe Network Service Recon | `network-service-recon` | Unprivileged `nmap -sT`, safe NSE triage |
+| 24 | Secrets Exposure Hygiene | `secrets-hygiene` | Offline, redacted `gitleaks`/`trufflehog` |
 
 > **Omitted intentionally:** Offensive defense-evasion / EDR-bypass prompts (`edr-bypass-re`) are excluded from this ready-to-use library so all templates stay focused on authorized, non-destructive security assessment and remediation.
