@@ -64,10 +64,15 @@ Repository layout:
 │   ├── .env.example
 │   ├── docker-compose.ghcr.yml
 │   ├── docker-compose.playwright.yml
-│   └── Docker-Run.md
+│   ├── docker-compose.local.yml
+│   ├── docker-compose.worker-tools.yml
+│   └── Dockerfile.worker
 ├── scopesentry-docker/
 │   ├── .env.example
 │   └── docker-compose.yml
+├── scripts/
+│   └── validate.sh
+├── Docker-Run.md
 ├── config.example.json
 ├── README.md
 ├── skills/
@@ -133,13 +138,13 @@ docker compose -f docker-compose.ghcr.yml --profile build-only pull
 ### 2.3 Start ARTEX + Playwright MCP Sidecar
 
 ```bash
-docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml up -d
+docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml -f docker-compose.local.yml up -d
 ```
 
 Check that all 4 containers are running and healthy:
 
 ```bash
-docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml ps
+docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml -f docker-compose.local.yml ps
 ```
 
 Expected services:
@@ -153,7 +158,7 @@ Expected services:
 Get the setup token printed at startup:
 
 ```bash
-docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml logs artex | grep "Setup token"
+docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml -f docker-compose.local.yml logs artex | grep "Setup token"
 ```
 
 1. Open **http://localhost:8787**
@@ -296,12 +301,12 @@ In the ARTEX Web UI (**http://localhost:8787** → **MCP**):
 ## Daily Operations (Start / Stop / Reboot)
 
 - **Auto-start on boot:** If Docker is enabled (`sudo systemctl enable --now docker`), all 7 containers use `restart: unless-stopped` and start automatically ~15–30 seconds after login.
-- **Manual start / stop:** See [artex-docker/Docker-Run.md](artex-docker/Docker-Run.md). Always start **ARTEX first**, and stop **ScopeSentry first**.
+- **Manual start / stop:** See [Docker-Run.md](Docker-Run.md). Always start **ARTEX first**, and stop **ScopeSentry first**.
 
 ```bash
 # Start both stacks
 cd artex-docker
-docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml up -d
+docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml -f docker-compose.local.yml up -d
 cd ../scopesentry-docker
 docker compose -f docker-compose.yml up -d
 
@@ -317,10 +322,13 @@ docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml down
 > **Important:** Do **not** run `git pull` from `BaaRai/ARTEX` — this repo uses the prebuilt GHCR images and has its own git history. Use [`update.sh`](update.sh) instead.
 
 ```bash
+# Run full preflight check (perms, Compose layers, skills, running health)
+./update.sh doctor
+
 # Check latest GitHub releases + diff upstream Compose templates (read-only)
 ./update.sh check
 
-# Back up Postgres DB + artex-docker/keys/ to ./backups/ (git-ignored)
+# Back up Postgres DB + artex-docker/keys/ + ScopeSentry MongoDB to ./backups/ (verified)
 ./update.sh backup
 
 # Upgrade ARTEX + runner + worker + egress-proxy + playwright-mcp to a new tag

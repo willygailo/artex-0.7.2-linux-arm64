@@ -48,13 +48,78 @@ RUN set -eux; \
     done; \
     rm -rf /var/lib/apt/lists/*
 
-# Optional third-party releases (add ONLY with pinned version + SHA-256 verification and TARGETARCH):
-# - dnsx (https://github.com/projectdiscovery/dnsx/releases)
-# - gau (https://github.com/lc/gau/releases)
-# - feroxbuster (https://github.com/epi052/feroxbuster/releases)
-# - gitleaks (https://github.com/gitleaks/gitleaks/releases)
-# - testssl.sh (https://github.com/drwetter/testssl.sh/releases)
-# Always verify checksums before extracting; never pipe remote scripts to sh.
+# Optional pinned third-party CLI tools (opt-in, fail-closed without real SHA-256 hashes).
+# Never pipe remote scripts to sh. When enabling INSTALL_EXTRA_TOOLS=1, pass exact
+# release versions, URLs, and verified SHA-256 checksums for your TARGETARCH (amd64/arm64):
+#   docker build --build-arg INSTALL_EXTRA_TOOLS=1 \
+#     --build-arg DNSX_URL=... --build-arg DNSX_SHA256=... \
+#     --build-arg GITLEAKS_URL=... --build-arg GITLEAKS_SHA256=... \
+#     -t artex-worker-kali:0.7.2 -f artex-docker/Dockerfile.worker artex-docker
+ARG INSTALL_EXTRA_TOOLS=0
+ARG TARGETARCH
+ARG DNSX_URL=""
+ARG DNSX_SHA256=""
+ARG GAU_URL=""
+ARG GAU_SHA256=""
+ARG GITLEAKS_URL=""
+ARG GITLEAKS_SHA256=""
+ARG FEROXBUSTER_URL=""
+ARG FEROXBUSTER_SHA256=""
+ARG TESTSSL_URL=""
+ARG TESTSSL_SHA256=""
+
+RUN set -eux; \
+    if [ "${INSTALL_EXTRA_TOOLS}" = "1" ]; then \
+      command -v curl >/dev/null 2>&1 || (apt-get update && apt-get install -y --no-install-recommends curl ca-certificates tar unzip && rm -rf /var/lib/apt/lists/*); \
+      install_checked() { \
+        name="$1"; url="$2"; sha="$3"; bin="$4"; \
+        if [ -z "$url" ] && [ -z "$sha" ]; then \
+          echo "SKIP extra tool $name (no URL/SHA256 provided)"; \
+          return 0; \
+        fi; \
+        if [ -z "$url" ] || [ -z "$sha" ]; then \
+          echo "ERROR: $name requires BOTH URL and verified SHA256 when INSTALL_EXTRA_TOOLS=1" >&2; \
+          exit 1; \
+        fi; \
+        tmp="/tmp/${name}.pkg"; \
+        curl -fsSL "$url" -o "$tmp"; \
+        echo "${sha}  ${tmp}" | sha256sum -c -; \
+        case "$url" in \
+          *.tar.gz|*.tgz) tar -xzf "$tmp" -C /tmp ;; \
+          *.zip) unzip -o "$tmp" -d /tmp ;; \
+        esac; \
+        found="$(find /tmp -maxdepth 3 -type f -name "$bin" | head -n 1)"; \
+        test -n "$found"; \
+        install -m 0755 "$found" "/usr/local/bin/${bin}"; \
+        rm -rf "$tmp" /tmp/"${name}"*; \
+      }; \
+      echo "Installing verified extra tools for TARGETARCH=${TARGETARCH:-unknown}"; \
+      install_checked dnsx "$DNSX_URL" "$DNSX_SHA256" dnsx; \
+      install_checked gau "$GAU_URL" "$GAU_SHA256" gau; \
+      install_checked gitleaks "$GITLEAKS_URL" "$GITLEAKS_SHA256" gitleaks; \
+      install_checked feroxbuster "$FEROXBUSTER_URL" "$FEROXBUSTER_SHA256" feroxbuster; \
+      install_checked testssl "$TESTSSL_URL" "$TESTSSL_SHA256" testssl.sh; \
+    fi
+
+# Post-build & runtime smoke-check helper for verifying available worker binaries.
+RUN cat <<'EOF' > /usr/local/bin/artex-toolcheck
+#!/bin/sh
+set -u
+echo "=== ARTEX Worker Tool Check ==="
+echo "arch: $(uname -m) | uid: $(id -u)"
+for c in curl openssl jq whois dig host nmap httpx nuclei ffuf katana bbot \
+         sslscan testssl.sh testssl dnsx dnsrecon wafw00f whatweb gobuster \
+         feroxbuster gau waybackurls arjun wpscan sqlmap dalfox gitleaks trufflehog rg python3; do
+  if command -v "$c" >/dev/null 2>&1; then
+    printf "  [OK]      %-14s %s\n" "$c" "$(command -v "$c")"
+  else
+    printf "  [MISSING] %-14s\n" "$c"
+  fi
+done
+echo "=== Wordlist Directories ==="
+ls -1 /opt/wordlists /mnt/extra/wordlists 2>/dev/null || echo "  (none mounted)"
+EOF
+RUN chmod 0755 /usr/local/bin/artex-toolcheck
 
 # Restore unprivileged executor UID (matches ARTEX docs / .env.example uid 10001).
 # Confirm against `docker image inspect --format '{{.Config.User}}' ghcr.io/baarai/artex-worker:0.7.2`.

@@ -443,6 +443,33 @@ Objectives:
 
 ---
 
+## 25. Autonomous Red Team Assessment — Docker Planner Loop (`red-team-planner`)
+
+```text
+Goal: Use the `red-team-planner` skill to run a phased, authorized, non-destructive autonomous Red Team assessment of { blank } inside the ARTEX Docker worker sandbox and produce an evidence-backed remediation report.
+
+Scope & Controls:
+- In-scope target(s): { blank }
+- Out-of-scope / excluded assets: { blank }
+- Existing ScopeSentry Project ObjectID (optional): { blank }
+- Authorized test account A / B (optional): { blank }
+- Source repo / JS artifact path (optional): { blank }
+- Active-check policy: pause for operator approval before any intrusive or state-changing test.
+
+Phases:
+0. Preflight: verify scope, exclusions, rate limits, and available worker tools (`artex-toolcheck` when using custom worker image).
+1. Recon & DNS: `scopesentry` (two-stage if scan node online), `bbot-recon`, and `dns-audit`.
+2. Surface Mapping: `network-service-recon` (`nmap -sT`), `web-tls-headers`, `web-content-discovery` (`ffuf-json` ingest), `cms-framework-audit`, and `api-recon` (plus `browser` MCP / `playwright-cli` if needed).
+3. Safe Validation: `nuclei-scan` (exclude `dos,fuzz,intrusive,brute-force`), `web-app-testing` (use ARTEX `dnslog` for OOB), `api-security`, `secrets-hygiene` (offline/redacted), and `codeaudit`/`gsc-sast` if source is provided.
+4. Evidence & Report: apply `finding-evidence` strictly — keep leads in `record_fact`, promote only reproduced issues to `report_finding` with bound `:8788` traffic and verbatim redacted quotes, and deliver prioritized remediation guidance.
+
+Constraints:
+- Stay strictly within scope, `ARTEX_NOISE_PROFILE`, and task budgets.
+- No DoS, brute-force, data exfiltration, persistence, or destructive actions.
+```
+
+---
+
 ## Quick Reference Table
 
 | # | Prompt Category | ARTEX Skill / MCP | Notes |
@@ -472,5 +499,6 @@ Objectives:
 | 22 | CMS & Framework Hygiene | `cms-framework-audit` | WordPress safe enum, Actuator/debug, tech tags |
 | 23 | Safe Network Service Recon | `network-service-recon` | Unprivileged `nmap -sT`, safe NSE triage |
 | 24 | Secrets Exposure Hygiene | `secrets-hygiene` | Offline, redacted `gitleaks`/`trufflehog` |
+| 25 | Autonomous Red Team Loop | `red-team-planner` | Full phased Docker Planner ↔ Worker lifecycle |
 
 > **Omitted intentionally:** Offensive defense-evasion / EDR-bypass prompts (`edr-bypass-re`) are excluded from this ready-to-use library so all templates stay focused on authorized, non-destructive security assessment and remediation.

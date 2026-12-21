@@ -1,3 +1,9 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 networks:
   scopesentry-network:
     name: scopesentry-network
@@ -25,6 +31,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+    logging: *default-logging
     networks:
       - scopesentry-network
 
@@ -45,6 +52,7 @@ services:
       retries: 5
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD}
+    logging: *default-logging
     networks:
       - scopesentry-network
 
@@ -85,6 +93,7 @@ services:
       artex-net:
         aliases:
           - scope-sentry
+    logging: *default-logging
 
   # Optional scan worker (731 MB). Start later with `--profile scan up -d`.
   scopesentry-scan:
@@ -117,3 +126,4 @@ services:
     volumes:
       - ./data/scan-ext:/apps/ext
       - ./data/scan-plugin:/apps/plugin
+    logging: *default-logging

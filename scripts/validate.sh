@@ -1,0 +1,170 @@
+#!/usr/bin/env bash
+# Automated validation suite for the ARTEX Docker distribution repository.
+# Checks: skills YAML frontmatter, relative Markdown links, shell syntax,
+# secret/data hygiene, and layered Docker Compose configs (when docker is available).
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
+errors=0
+
+pass() { printf '\033[1;32m[PASS]\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m[WARN]\033[0m %s\n' "$*"; }
+fail() { printf '\033[1;31m[FAIL]\033[0m %s\n' "$*" >&2; errors=$((errors + 1)); }
+
+echo "=== 1. Shell script syntax (bash -n / sh -n) ==="
+for s in update.sh wordlists/fetch-seclists.sh scripts/validate.sh; do
+  if bash -n "$s"; then
+    pass "bash -n $s"
+  else
+    fail "bash -n $s"
+  fi
+done
+if sh -n start.sh; then
+  pass "sh -n start.sh"
+else
+  fail "sh -n start.sh"
+fi
+
+echo
+echo "=== 2. Skills YAML frontmatter ==="
+if python3 - "$ROOT_DIR" <<'PY'
+import pathlib, re, sys
+
+root = pathlib.Path(sys.argv[1])
+skills_dir = root / "skills"
+skill_files = sorted(skills_dir.glob("*/SKILL.md"))
+if not skill_files:
+    print("No skills found under skills/*/SKILL.md", file=sys.stderr)
+    sys.exit(1)
+
+bad = 0
+for sf in skill_files:
+    folder = sf.parent.name
+    text = sf.read_text(encoding="utf-8")
+    m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+    if not m:
+        print(f"MISSING FRONTMATTER: {sf.relative_to(root)}", file=sys.stderr)
+        bad += 1
+        continue
+    fm = m.group(1)
+    name_m = re.search(r"^name:\s*['\"]?([^'\"\n]+)['\"]?\s*$", fm, re.M)
+    desc_m = re.search(r"^description:\s*(.+)$", fm, re.M)
+    if not name_m:
+        print(f"MISSING name: {sf.relative_to(root)}", file=sys.stderr)
+        bad += 1
+    elif name_m.group(1).strip() != folder:
+        print(f"NAME MISMATCH ({name_m.group(1).strip()!r} != {folder!r}): {sf.relative_to(root)}", file=sys.stderr)
+        bad += 1
+    if not desc_m or not desc_m.group(1).strip().strip("'\""):
+        print(f"MISSING description: {sf.relative_to(root)}", file=sys.stderr)
+        bad += 1
+
+if bad:
+    sys.exit(1)
+print(f"Validated {len(skill_files)} skills")
+PY
+then
+  pass "All skills/*/SKILL.md frontmatter valid"
+else
+  fail "One or more skills/*/SKILL.md frontmatter checks failed"
+fi
+
+echo
+echo "=== 3. Relative Markdown links ==="
+if python3 - "$ROOT_DIR" <<'PY'
+import pathlib, re, sys
+
+root = pathlib.Path(sys.argv[1])
+docs = ["README.md", "MAINTAINER.md", "W-Instalition.md", "Docker-Run.md", "prompt.md"]
+link_re = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
+
+bad = 0
+for doc in docs:
+    p = root / doc
+    if not p.exists():
+        continue
+    text = p.read_text(encoding="utf-8")
+    for lineno, line in enumerate(text.splitlines(), 1):
+        for raw_target in link_re.findall(line):
+            target = raw_target.strip().split()[0]
+            if not target or target.startswith(("#", "http://", "https://", "mailto:")):
+                continue
+            path_part = target.split("#", 1)[0]
+            if not path_part:
+                continue
+            resolved = (p.parent / path_part).resolve()
+            if not resolved.exists():
+                print(f"BROKEN LINK: {doc}:{lineno} -> {target}", file=sys.stderr)
+                bad += 1
+
+if bad:
+    sys.exit(1)
+print(f"Checked relative links across {len(docs)} root docs")
+PY
+then
+  pass "All checked relative Markdown links resolve"
+else
+  fail "Broken relative Markdown links detected"
+fi
+
+echo
+echo "=== 4. Git hygiene (no tracked secrets/runtime data) ==="
+if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  tracked_bad="$(git ls-files | grep -E '(^|/)\.env$|^artex-docker/keys/|^artex-docker/data/|^scopesentry-docker/data/|^backups/|\.pem$|\.key$|^W-skills\.zip$' || true)"
+  if [[ -n "$tracked_bad" ]]; then
+    echo "$tracked_bad" >&2
+    fail "Sensitive/runtime files are tracked by git"
+  else
+    pass "No secrets, keys, backups, or runtime data tracked in git"
+  fi
+else
+  warn "git not available; skipped tracked-files hygiene check"
+fi
+
+echo
+echo "=== 5. Layered Docker Compose validation ==="
+if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+  if (
+    export POSTGRES_PASSWORD=validate-placeholder
+    export ARTEX_RUNNER_TOKEN=validate-placeholder-token-0123456789abcdef
+    cd artex-docker
+    docker compose \
+      -f docker-compose.ghcr.yml \
+      -f docker-compose.playwright.yml \
+      -f docker-compose.local.yml \
+      config --quiet
+    docker compose \
+      -f docker-compose.ghcr.yml \
+      -f docker-compose.playwright.yml \
+      -f docker-compose.local.yml \
+      -f docker-compose.worker-tools.yml \
+      config --quiet
+  ); then
+    pass "ARTEX layered Compose configs valid"
+  else
+    fail "ARTEX layered Compose configs failed"
+  fi
+
+  if (
+    export MONGO_INITDB_ROOT_USERNAME=validate
+    export MONGO_INITDB_ROOT_PASSWORD=validate-placeholder
+    export REDIS_PASSWORD=validate-placeholder
+    cd scopesentry-docker
+    docker compose -f docker-compose.yml config --quiet
+  ); then
+    pass "ScopeSentry Compose config valid"
+  else
+    fail "ScopeSentry Compose config failed"
+  fi
+else
+  warn "docker compose not available; skipped Compose syntax validation"
+fi
+
+echo
+if [[ "$errors" -gt 0 ]]; then
+  printf '\033[1;31mValidation finished with %d failure(s).\033[0m\n' "$errors" >&2
+  exit 1
+fi
+pass "All validation checks passed."

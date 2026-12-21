@@ -5,7 +5,8 @@
 #   docker build -t artex-worker-kali:0.7.2 -f artex-docker/Dockerfile.worker artex-docker
 #
 # Usage (from artex-docker/):
-#   docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml -f docker-compose.worker-tools.yml up -d
+#   docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml -f docker-compose.local.yml -f docker-compose.worker-tools.yml up -d
+#   (Or set ARTEX_USE_CUSTOM_WORKER=1 in artex-docker/.env and use ./update.sh)
 #
 # To mount SHA-256-verified `--medium` wordlists read-only into every worker:
 #   1. Run `./wordlists/fetch-seclists.sh --medium` from repo root.
@@ -16,7 +17,7 @@
 services:
   artex-runner:
     environment:
-      ARTEX_WORKER_IMAGE: ${ARTEX_CUSTOM_WORKER_IMAGE:-artex-worker-kali:0.7.2}
+      ARTEX_WORKER_IMAGE: ${ARTEX_CUSTOM_WORKER_IMAGE:-artex-worker-kali:${ARTEX_IMAGE_TAG:-0.7.2}}
       # ARTEX_WORKER_EXTRA_BIND_ROOTS: /ABSOLUTE/PATH/TO/wordlists/upstream
       # ARTEX_WORKER_EXTRA_BINDS: /ABSOLUTE/PATH/TO/wordlists/upstream:/mnt/extra/wordlists:ro
     # volumes:

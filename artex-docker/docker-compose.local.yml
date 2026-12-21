@@ -1,0 +1,50 @@
+# Local maintainer overrides for ARTEX Docker stack.
+# Keeping customizations in this overlay lets `./update.sh sync-files` update
+# upstream docker-compose.ghcr.yml safely without wiping mounts or extra env vars.
+#
+# Usage (automated by ./update.sh):
+#   cd artex-docker
+#   docker compose \
+#     -f docker-compose.ghcr.yml \
+#     -f docker-compose.playwright.yml \
+#     -f docker-compose.local.yml \
+#     up -d
+
+services:
+  artex:
+    volumes:
+      - ../skills:/app/skills:ro
+    environment:
+      # Opt-in tmux-backed interactive PTY sessions inside artex-worker (empty = off).
+      # Note: interactive shell_send input bypasses Bash-only argv rules; egress proxy
+      # and target scope gates remain enforced.
+      ARTEX_SANDBOX_INTERACTIVE_SHELL: ${ARTEX_SANDBOX_INTERACTIVE_SHELL:-}
+      # Async DNS enrichment resolver boundary (empty = system, off = fail closed).
+      ARTEX_DNS_RESOLVERS: ${ARTEX_DNS_RESOLVERS:-}
+      # Extra host:address mappings for task worker and egress proxy.
+      ARTEX_TASK_EXTRA_HOSTS: ${ARTEX_TASK_EXTRA_HOSTS:-}
+      # Anti-polling and identical-failure loop guards for autonomous agents.
+      ARTEX_ANTIPOLL_REPEAT: ${ARTEX_ANTIPOLL_REPEAT:-}
+      ARTEX_ANTIPOLL_EXTRA_RESPONSE_HASH: ${ARTEX_ANTIPOLL_EXTRA_RESPONSE_HASH:-}
+      ARTEX_ANTIPOLL_EXTRA_TOOLS: ${ARTEX_ANTIPOLL_EXTRA_TOOLS:-}
+      ARTEX_ANTIPOLL_READ_TOOLS: ${ARTEX_ANTIPOLL_READ_TOOLS:-}
+      ARTEX_ANTIPOLL_WAIT_TOOLS: ${ARTEX_ANTIPOLL_WAIT_TOOLS:-}
+      ARTEX_ANTIPOLL_MUTATE_TOOLS: ${ARTEX_ANTIPOLL_MUTATE_TOOLS:-}
+      ARTEX_FAILLOOP_REPEAT: ${ARTEX_FAILLOOP_REPEAT:-}
+      # LLM stall protection timeouts (Go durations, e.g., 5m / 3m).
+      ARTEX_LLM_RESPONSE_HEADER_TIMEOUT: ${ARTEX_LLM_RESPONSE_HEADER_TIMEOUT:-}
+      ARTEX_LLM_STREAM_IDLE_TIMEOUT: ${ARTEX_LLM_STREAM_IDLE_TIMEOUT:-}
+      # Optional Ghidra static-analysis sidecar.
+      ARTEX_GHIDRA_URL: ${ARTEX_GHIDRA_URL:-}
+      ARTEX_GHIDRA_API_KEY: ${ARTEX_GHIDRA_API_KEY:-}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS --max-time 3 http://127.0.0.1:8787/ >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+
+  artex-runner:
+    environment:
+      ARTEX_TASK_EXTRA_HOSTS: ${ARTEX_TASK_EXTRA_HOSTS:-}
+      ARTEX_SANDBOX_INTERACTIVE_SHELL: ${ARTEX_SANDBOX_INTERACTIVE_SHELL:-}

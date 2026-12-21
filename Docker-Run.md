@@ -1,64 +1,118 @@
 # ARTEX Docker Run Guide
 
-Run all commands below from the `artex-docker/` directory:
+Run Compose commands below from the `artex-docker/` directory:
 
 ```bash
 cd /home/willygailo/artex-0.7.2-linux-arm64/artex-docker
 ```
 
-> **Note:** Both `-f docker-compose.ghcr.yml` and `-f docker-compose.playwright.yml` are passed together so the `playwright-mcp` HTTP sidecar (`http://playwright-mcp:8931/mcp`) stays managed with the stack.
+> **Note:** Always layer `-f docker-compose.ghcr.yml`, `-f docker-compose.playwright.yml`, and `-f docker-compose.local.yml` together so `playwright-mcp` (`http://playwright-mcp:8931/mcp`), the read-only `../skills:/app/skills:ro` mount, healthchecks, and extra `.env` pass-throughs stay active. Add `-f docker-compose.worker-tools.yml` (or set `ARTEX_USE_CUSTOM_WORKER=1` in `.env` when using `./update.sh`) if you built `Dockerfile.worker`.
 
 ## Status & Logs
 
 ```bash
 # View container status
-docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml ps
+docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml -f docker-compose.local.yml ps
 
 # Follow ARTEX logs
-docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml logs -f artex
+docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml -f docker-compose.local.yml logs -f artex
 
 # Follow runner, browser MCP sidecar, or database logs
-docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml logs -f artex-runner
-docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml logs -f playwright-mcp
-docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml logs -f postgres
+docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml -f docker-compose.local.yml logs -f artex-runner
+docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml -f docker-compose.local.yml logs -f playwright-mcp
+docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml -f docker-compose.local.yml logs -f postgres
 
 # Show the first-run setup token (only printed before admin password is set)
-docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml logs artex | grep "Setup token"
+docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml -f docker-compose.local.yml logs artex | grep "Setup token"
 ```
 
 ## Start / Stop / Restart
 
 ```bash
 # Stop the stack
-docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml down
+docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml -f docker-compose.local.yml down
 
 # Start the stack
-docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml up -d
+docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml -f docker-compose.local.yml up -d
 
 # Restart only the panel container (use `up -d` after editing .env)
-docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml restart artex
+docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml -f docker-compose.local.yml restart artex
 ```
 
-## Update Images (Upstream)
+## Operations, Doctor & Updates (from repo root)
 
-From the repository root, use `update.sh` (do **not** `git pull` from `BaaRai/ARTEX`):
+Use `./update.sh` (do **not** `git pull` from `BaaRai/ARTEX`):
 
 ```bash
 cd /home/willygailo/artex-0.7.2-linux-arm64
+./update.sh doctor           # check .env perms, arch, Compose layers, skills & UI health
 ./update.sh check            # compare local vs latest releases & Compose diffs
-./update.sh backup           # back up Postgres DB + keys/ to ./backups/
+./update.sh backup           # back up Postgres DB + keys/ + ScopeSentry MongoDB (gzip/tar verified)
 ./update.sh artex 0.7.3      # backup, bump ARTEX_IMAGE_TAG, pull (--profile build-only) & restart
-./update.sh scopesentry      # pull latest ScopeSentry & restart (keeps RAM limits)
-./update.sh sync-files       # diff & update upstream docker-compose.ghcr.yml / .env.example
+./update.sh scopesentry      # pull latest ScopeSentry & restart (keeps RAM limits & log rotation)
+./update.sh sync-files       # diff & update upstream ghcr/.env.example (keeps local overlays safe)
+./scripts/validate.sh        # validate skills YAML, doc links, shell syntax, git hygiene & Compose
 ```
 
-Or manually after editing `ARTEX_IMAGE_TAG` in `.env`:
+## Autonomous Red Team Tuning Presets (`artex-docker/.env`)
+
+Recreate containers with `up -d` after editing `.env`:
+
+```dotenv
+# Pacing / noise governor for targets: off | quiet | balanced | aggressive
+ARTEX_NOISE_PROFILE=balanced
+
+# Run budgets (0/unset = unlimited; practical floor is >70000 tokens per task)
+ARTEX_TASK_BUDGET_TOKENS=250000
+ARTEX_TASK_BUDGET_TURNS=60
+ARTEX_INTENT_BUDGET_TOKENS=60000
+ARTEX_INTENT_BUDGET_TURNS=15
+
+# Anti-loop guards (prevents stuck autonomous workers)
+ARTEX_ANTIPOLL_REPEAT=3
+ARTEX_FAILLOOP_REPEAT=3
+
+# LLM stall protection
+ARTEX_LLM_RESPONSE_HEADER_TIMEOUT=5m
+ARTEX_LLM_STREAM_IDLE_TIMEOUT=3m
+
+# Worker memory cap in MiB (default 2048; raise to 4096 for bbot/nuclei-heavy tasks)
+# ARTEX_WORKER_MEMORY_MIB=4096
+
+# Opt-in tmux PTY interactive terminal inside artex-worker
+# Warning: shell_send bypasses Bash-only argv rules; egress proxy & scope gate remain enforced.
+# ARTEX_SANDBOX_INTERACTIVE_SHELL=1
+
+# Optional custom worker overlay (Dockerfile.worker) auto-loaded by ./update.sh
+# ARTEX_USE_CUSTOM_WORKER=1
+
+# Optional stricter browser mode (live view + CAPTCHA/2FA take-over) instead of playwright-mcp sidecar
+# ARTEX_SHARED_BROWSER=true
+
+# Optional update banner in Web UI
+# ARTEX_UPDATE_CHECK=1
+
+# Optional OpenTelemetry traces (OTLP/HTTP port 4318)
+# OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
+```
+
+### Custom Worker Image Check
 
 ```bash
-# --profile build-only also updates artex-worker and artex-egress-proxy
-docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml --profile build-only pull
-docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml up -d
+docker build -t artex-worker-kali:0.7.2 -f artex-docker/Dockerfile.worker artex-docker
+docker run --rm --entrypoint artex-toolcheck artex-worker-kali:0.7.2
 ```
+
+For verified extra binaries (`dnsx`, `gau`, `gitleaks`, `feroxbuster`, `testssl.sh`), pass `INSTALL_EXTRA_TOOLS=1` together with pinned release URLs and verified `SHA256` checksums (fails closed if a checksum is missing or mismatches).
+
+### Multi-LLM Worker Rotation
+
+In **System → LLM**, configure two or more profiles, set concurrent workers to at least `2` in **System → Settings**, leave the Worker agent model set to follow the task, and enable **Enable multi-LLM worker rotation** in the task LLM chain so parallel intents distribute across providers with failover.
+
+### Optional Sidecars
+
+- **ScopeSentry Scan Node (`--profile scan`):** Run `docker compose -f docker-compose.yml --profile scan up -d` inside `scopesentry-docker/` (capped at `1024m` RAM with log rotation).
+- **Ghidra Static Analysis:** Set `ARTEX_GHIDRA_URL` (and optional `ARTEX_GHIDRA_API_KEY`) in `artex-docker/.env` (forwarded by `docker-compose.local.yml`).
 
 ## URLs & Files
 
@@ -67,19 +121,19 @@ docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml up -d
 - **Recording Proxy:** `http://127.0.0.1:8788`
 - **Browser MCP (internal only):** `http://playwright-mcp:8931/mcp`
 - **ScopeSentry MCP (internal only):** `http://scope-sentry:8082/mcp`
-- **Config:** `.env` (recreate with `up -d` after changes)
+- **Config:** `.env` (recreate with `up -d` after changes; keep `chmod 600 .env`)
 - **Persistent data:** `./data/` (task workspaces, transcripts, traffic blobs), `./keys/` (`jwt.key`, `secret.key`), and Docker volume `pgdata` (PostgreSQL)
 
 ## Auto-Start on Boot & Both Stacks Together
 
-Docker is enabled on boot (`systemctl is-enabled docker` = `enabled`) and all 7 containers use `restart: unless-stopped`, so **both ARTEX and ScopeSentry start automatically** when you power on your laptop (wait ~15–30 seconds after login).
+Docker is enabled on boot (`systemctl is-enabled docker` = `enabled`) and all services use `restart: unless-stopped`, so **both ARTEX and ScopeSentry start automatically** when you power on your host (wait ~15–30 seconds after login).
 
 If you previously stopped them manually with `down`, start **ARTEX first** (because ScopeSentry attaches to `artex-docker_default`):
 
 ```bash
 # Start both ARTEX + ScopeSentry
 cd /home/willygailo/artex-0.7.2-linux-arm64/artex-docker
-docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml up -d
+docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml -f docker-compose.local.yml up -d
 cd /home/willygailo/artex-0.7.2-linux-arm64/scopesentry-docker
 docker compose -f docker-compose.yml up -d
 
@@ -87,12 +141,12 @@ docker compose -f docker-compose.yml up -d
 cd /home/willygailo/artex-0.7.2-linux-arm64/scopesentry-docker
 docker compose -f docker-compose.yml down
 cd /home/willygailo/artex-0.7.2-linux-arm64/artex-docker
-docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml down
+docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml -f docker-compose.local.yml down
 
-# Quick status check for all 7 containers
+# Quick status check for all containers
 docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
 ```
 
 ## Backup Reminder
 
-Always back up `./keys/` together with your PostgreSQL database dump — `keys/secret.key` is required to decrypt stored LLM API keys and secrets.
+Always back up `./keys/` together with your PostgreSQL database dump — `keys/secret.key` is required to decrypt stored LLM API keys and secrets. `./update.sh backup` archives Postgres, `./keys/`, and ScopeSentry MongoDB (when running) and verifies archive integrity automatically.

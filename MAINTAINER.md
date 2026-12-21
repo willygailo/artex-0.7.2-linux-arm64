@@ -31,13 +31,14 @@ From packaging and troubleshooting Compose deployments, tuning memory limits and
 
 | Component | Path | What Is Maintained |
 | :--- | :--- | :--- |
-| **ARTEX Docker Stack** | [`artex-docker/docker-compose.ghcr.yml`](artex-docker/docker-compose.ghcr.yml) | Multi-arch GHCR setup, Postgres + runner + egress proxy wiring, and read-only `../skills:/app/skills:ro` mount |
+| **ARTEX Docker Stack** | [`artex-docker/docker-compose.ghcr.yml`](artex-docker/docker-compose.ghcr.yml), [`artex-docker/docker-compose.local.yml`](artex-docker/docker-compose.local.yml) | Multi-arch GHCR setup kept clean from local overrides (`../skills:/app/skills:ro`, healthchecks, extra `.env` pass-throughs) |
 | **Playwright Browser MCP** | [`artex-docker/docker-compose.playwright.yml`](artex-docker/docker-compose.playwright.yml) | Internal-only headless Chromium HTTP sidecar (`http://playwright-mcp:8931/mcp`) with memory/shm tuning |
 | **Custom Worker Overlay** | [`artex-docker/Dockerfile.worker`](artex-docker/Dockerfile.worker), [`artex-docker/docker-compose.worker-tools.yml`](artex-docker/docker-compose.worker-tools.yml) | Thin `artex-worker` extension adding DNS, TLS, and web-audit CLI tools without modifying upstream Compose files |
 | **ScopeSentry Stack** | [`scopesentry-docker/docker-compose.yml`](scopesentry-docker/docker-compose.yml) | MongoDB 7, Redis 7, ScopeSentry Web/MCP (`:8082`), resource caps, and safe custom plugin staging workflow |
-| **Skills Library (21 Skills)** | [`skills/`](skills/) | 14 bundled + 7 added authorized skills (`dns-audit`, `web-tls-headers`, `web-content-discovery`, `web-app-testing`, `cms-framework-audit`, `network-service-recon`, `secrets-hygiene`) |
-| **Prompt Library** | [`prompt.md`](prompt.md) | Templates `#0`–`#24` for authorized, non-destructive assessments and ScopeSentry MCP workflows |
-| **Update & Backup Script** | [`update.sh`](update.sh) | Safe upstream checks, Postgres + `keys/` backups, image tag bumps, and Compose sync workflow |
+| **Skills Library (22 Skills)** | [`skills/`](skills/) | 14 bundled + 8 added authorized skills (`dns-audit`, `web-tls-headers`, `web-content-discovery`, `web-app-testing`, `cms-framework-audit`, `network-service-recon`, `secrets-hygiene`, `red-team-planner`) |
+| **Prompt Library** | [`prompt.md`](prompt.md) | Templates `#0`–`#25` for authorized, non-destructive assessments and ScopeSentry MCP workflows |
+| **Update, Backup & Doctor Script** | [`update.sh`](update.sh) | Overlay-aware upstream checks, verified Postgres + `keys/` + MongoDB backups, image bumps, and `./update.sh doctor` |
+| **Validation & CI** | [`scripts/validate.sh`](scripts/validate.sh), [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | Automated YAML frontmatter, link, bash syntax, git hygiene, and layered Compose validation |
 | **Documentation** | [`README.md`](README.md), [`W-Instalition.md`](W-Instalition.md), [`Docker-Run.md`](Docker-Run.md) | Step-by-step installation, daily operations, troubleshooting, and release setup notes |
 
 ---
@@ -46,7 +47,7 @@ From packaging and troubleshooting Compose deployments, tuning memory limits and
 
 Every release and fix follows these practices:
 
-- **Non-destructive upgrades:** Customizations stay in overlays (`docker-compose.worker-tools.yml`, `docker-compose.playwright.yml`, `skills/`) so upstream `update.sh sync-files` stays clean.
+- **Non-destructive upgrades:** Customizations stay in overlays (`docker-compose.local.yml`, `docker-compose.worker-tools.yml`, `docker-compose.playwright.yml`, `skills/`) so upstream `update.sh sync-files` stays clean.
 - **Secret & data hygiene:** `.env`, `keys/`, `data/`, `backups/`, and imported plugin archives (`W-skills.zip`, `scopesentry-docker/plugins/`) stay strictly git-ignored and excluded from release archives.
 - **Verified skills & configs:** All `skills/*/SKILL.md` files pass YAML frontmatter/name checks, and layered Docker Compose configs are checked with `docker compose ... config --quiet`.
 - **Release integrity:** Release archives are built cleanly via `git archive` and published with a matching `SHA256SUMS` file.

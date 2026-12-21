@@ -1,3 +1,9 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   playwright-mcp:
     image: ghcr.io/baarai/artex:${ARTEX_IMAGE_TAG:-0.7.2}
@@ -19,5 +25,12 @@ services:
     init: true
     mem_limit: 1536m
     shm_size: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "if command -v curl >/dev/null 2>&1; then curl -sS --max-time 3 -o /dev/null http://127.0.0.1:8931/mcp; else node -e \"const s=require('net').connect(8931,'127.0.0.1');s.setTimeout(3000);s.on('connect',()=>{s.destroy();process.exit(0)});s.on('error',()=>process.exit(1));s.on('timeout',()=>process.exit(1));\"; fi"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    logging: *default-logging
     # No host ports published — only reachable inside the Compose network.
     restart: unless-stopped

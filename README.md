@@ -17,7 +17,7 @@ and every finding stays bound to the assets and HTTP traffic that prove it.
 [![Go](https://img.shields.io/github/go-mod/go-version/BaaRai/ARTEX?color=6b34db)](https://github.com/BaaRai/ARTEX/blob/main/go.mod)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20server-5865F2?logo=discord&logoColor=white)](https://discord.gg/VKyvMTcgXh)
 
-[Quick start](#quick-start) · [Step-by-step setup](W-Instalition.md) · [Docker Run](artex-docker/Docker-Run.md) · [Updates](#option-1-one-click-update-script) · [Release v0.7.2](https://github.com/willygailo/artex-0.7.2-linux-arm64/releases/tag/v0.7.2) · [Screenshots](#screenshots) · [How it works](#how-it-works) · [Configuration](#configuration) · [Security](https://github.com/BaaRai/ARTEX/blob/main/SECURITY.md)
+[Quick start](#quick-start) · [Step-by-step setup](W-Instalition.md) · [Docker Run](Docker-Run.md) · [Updates](#option-1-one-click-update-script) · [Release v0.7.2](https://github.com/willygailo/artex-0.7.2-linux-arm64/releases/tag/v0.7.2) · [Screenshots](#screenshots) · [How it works](#how-it-works) · [Configuration](#configuration) · [Security](https://github.com/BaaRai/ARTEX/blob/main/SECURITY.md)
 
 [![Join us on Discord](https://img.shields.io/badge/JOIN%20US%20ON-DISCORD-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/VKyvMTcgXh) [![Follow me on X](web/public/x-badge-big.svg)](https://x.com/racem_m3lm)
 
@@ -47,7 +47,7 @@ justify it, and every autonomous action passes through scope rules, approval gat
 > **Installing this Docker bundle for the first time?** Follow [W-Instalition.md](W-Instalition.md)
 > for the complete step-by-step setup (**ARTEX `0.7.2`** + **Playwright `browser` HTTP MCP** +
 > **ScopeSentry `v1.9.4`**). For daily start/stop/reboot commands see
-> [artex-docker/Docker-Run.md](artex-docker/Docker-Run.md). *(Upstream reference:
+> [Docker-Run.md](Docker-Run.md). *(Upstream reference:
 > [INSTALL.md](https://github.com/BaaRai/ARTEX/blob/main/INSTALL.md).)*
 
 ## Quick start
@@ -63,7 +63,7 @@ cd artex-docker
 cp .env.example .env            # set POSTGRES_PASSWORD, ARTEX_RUNNER_TOKEN, ARTEX_IMAGE_TAG=0.7.2
 chmod 600 .env
 docker compose -f docker-compose.ghcr.yml --profile build-only pull
-docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml up -d
+docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml -f docker-compose.local.yml up -d
 
 # 2. (Optional) Start ScopeSentry companion stack (start ARTEX first)
 cd ../scopesentry-docker
@@ -78,7 +78,7 @@ to fail with `No such image`).
 
 | Service | Address | Notes |
 | :--- | :--- | :--- |
-| **ARTEX Web UI** | http://localhost:8787 | Get first-run token: `docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml logs artex \| grep "Setup token"` |
+| **ARTEX Web UI** | http://localhost:8787 | Get first-run token: `docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml -f docker-compose.local.yml logs artex \| grep "Setup token"` |
 | **Recording Proxy** | `http://127.0.0.1:8788` | MITM traffic capture proxy |
 | **Playwright `browser` MCP** | `http://playwright-mcp:8931/mcp` | Internal only (`http (remote)` in MCP settings, 25 tools) |
 | **ScopeSentry Web UI** | http://localhost:8082 | Optional; initial password printed in `docker logs scope-sentry` |
@@ -1075,15 +1075,16 @@ Use [`./update.sh`](update.sh) from the repository root (do **not** `git pull` f
 `BaaRai/ARTEX`, since this repository tracks the prebuilt GHCR Docker bundle):
 
 ```bash
+./update.sh doctor           # Check Docker health, .env perms, Compose layers & skills
 ./update.sh check            # Read-only check of upstream releases & Compose diffs
-./update.sh backup           # Back up Postgres DB + artex-docker/keys/ to ./backups/
+./update.sh backup           # Back up Postgres DB + keys/ + ScopeSentry MongoDB (verified)
 ./update.sh artex 0.7.3      # Backup, bump ARTEX_IMAGE_TAG, pull (--profile build-only) & restart
-./update.sh scopesentry      # Pull latest ScopeSentry & restart (keeps RAM limits & artex-net)
-./update.sh sync-files       # Diff & merge upstream docker-compose.ghcr.yml / .env.example
+./update.sh scopesentry      # Pull latest ScopeSentry & restart (keeps RAM limits, logs & artex-net)
+./update.sh sync-files       # Diff & merge upstream docker-compose.ghcr.yml / .env.example (keeps local overlays)
 ./update.sh all              # Run check, artex (includes backup), and scopesentry
 ```
 
-See [W-Instalition.md](W-Instalition.md) and [artex-docker/Docker-Run.md](artex-docker/Docker-Run.md)
+See [W-Instalition.md](W-Instalition.md) and [Docker-Run.md](Docker-Run.md)
 for full details.
 
 #### Option 2: Docker (Compose or GHCR image)
