@@ -470,6 +470,26 @@ Constraints:
 
 ---
 
+## 26. Origin IP Exposure & CDN Bypass Audit (`origin-ip-reveal`)
+
+```text
+Goal: Use the `origin-ip-reveal` skill to perform an authorized, non-destructive Origin IP exposure audit for CDN/WAF-fronted domain: { blank }
+
+Scope:
+- Authorized root domain(s): { blank }
+- Out-of-scope / third-party hosts: { blank }
+- External OSINT APIs allowed? (yes/no): { blank }
+
+Workflow:
+1. Confirm CDN/WAF fronting baseline (`dig`, `httpx -cdn -waf`, `wafw00f`).
+2. Run native passive leak checks: `MX`/`TXT`/`SPF`/`DMARC`, `subfinder`, unproxied infra subdomains, and `openssl` TLS SAN inspection.
+3. Run audited helpers when available (`zano-cfleak` / `cloudrip` with `-w /opt/wordlists/subdomains.txt -f json`, and targeted `origin-ip-bypass -s/-a` only — NO blind third-party ASN IP range scans).
+4. Non-destructively verify in-scope candidate IPs via single TLS SNI / `Host:` check (do not report stale historical IPs as confirmed leaks without reproduction).
+5. Separate leads (`record_fact`) from confirmed exposures (`report_finding`) and include concrete origin-lockdown remediation (CDN-only firewall allowlist, mTLS Authenticated Origin Pulls, Tunnel, catch-all vhost, DNS cleanup, and IP rotation).
+```
+
+---
+
 ## Quick Reference Table
 
 | # | Prompt Category | ARTEX Skill / MCP | Notes |
@@ -500,5 +520,6 @@ Constraints:
 | 23 | Safe Network Service Recon | `network-service-recon` | Unprivileged `nmap -sT`, safe NSE triage |
 | 24 | Secrets Exposure Hygiene | `secrets-hygiene` | Offline, redacted `gitleaks`/`trufflehog` |
 | 25 | Autonomous Red Team Loop | `red-team-planner` | Full phased Docker Planner ↔ Worker lifecycle |
+| 26 | Origin IP Exposure Audit | `origin-ip-reveal` | Native-first + audited CF/CDN leak checks |
 
 > **Omitted intentionally:** Offensive defense-evasion / EDR-bypass prompts (`edr-bypass-re`) are excluded from this ready-to-use library so all templates stay focused on authorized, non-destructive security assessment and remediation.

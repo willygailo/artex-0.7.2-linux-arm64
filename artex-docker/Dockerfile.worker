@@ -9,6 +9,9 @@
 # Build (default ~815 MB — includes nuclei, httpx, katana, subfinder, dalfox, sqlmap, rg, etc.):
 #   docker build -t artex-worker-kali:0.7.2 -f artex-docker/Dockerfile.worker artex-docker
 #
+# Optional build with audited origin-IP tools (+~35 MB, isolated /opt/origin-venv):
+#   docker build --build-arg INSTALL_ORIGIN_IP_TOOLS=1 -t artex-worker-kali:0.7.2 -f artex-docker/Dockerfile.worker artex-docker
+#
 # Build with full bbot parity (+~565 MB, includes isolated Python 3.12 runtime):
 #   docker build --build-arg INCLUDE_BBOT=1 -t artex-worker-kali:0.7.2 -f artex-docker/Dockerfile.worker artex-docker
 #
@@ -155,6 +158,46 @@ RUN set -eux; \
       install_checked testssl "$TESTSSL_URL" "$TESTSSL_SHA256" testssl.sh; \
     fi
 
+# Optional audited origin-IP exposure tools (isolated venv /opt/origin-venv, pinned exact commit SHAs).
+# All 4 repos audited line-by-line on 2026-12-21 (clean of malware/backdoors; caveats documented in
+# skills/origin-ip-reveal/SKILL.md). Default 0 keeps repo builds lean; pass INSTALL_ORIGIN_IP_TOOLS=1 to include.
+ARG INSTALL_ORIGIN_IP_TOOLS=0
+ARG OIB_COMMIT=dbe728cb5062bc391f6f8fdc883f50d938836fbc
+ARG ZANO_COMMIT=31d2b59a95d0c6522da85ed431f15d8c6b8efa73
+ARG CLOUDRIP_COMMIT=5bd7d54a6976e86bcb5a816886b2b8432a81967c
+ARG CLOAK_COMMIT=2c6faf649170b194e12915c657d9c7ad8c7b6add
+
+RUN set -eux; \
+    if [ "${INSTALL_ORIGIN_IP_TOOLS}" = "1" ]; then \
+      export DEBIAN_FRONTEND=noninteractive; \
+      apt-get update; \
+      apt-get install -y --no-install-recommends git python3-venv python3-pip; \
+      python3 -m venv /opt/origin-venv; \
+      /opt/origin-venv/bin/pip install --no-cache-dir \
+        requests dnspython colorama pyfiglet tqdm ipwhois prettytable beautifulsoup4 cryptography; \
+      mkdir -p /opt/origin-tools; \
+      clone_pinned() { \
+        name="$1"; url="$2"; sha="$3"; \
+        git init "/opt/origin-tools/${name}"; \
+        git -C "/opt/origin-tools/${name}" remote add origin "$url"; \
+        git -C "/opt/origin-tools/${name}" fetch --depth 1 origin "$sha"; \
+        git -C "/opt/origin-tools/${name}" checkout --detach FETCH_HEAD; \
+        rm -rf "/opt/origin-tools/${name}/.git"; \
+      }; \
+      clone_pinned origin-ip-bypass https://github.com/MalikHamza7/Origin-Ip-Bypass.git "${OIB_COMMIT}"; \
+      clone_pinned zano-cfleak      https://github.com/zanosecurity/Zano-CFLeak.git     "${ZANO_COMMIT}"; \
+      clone_pinned cloudrip         https://github.com/moscovium-mc/CloudRip.git        "${CLOUDRIP_COMMIT}"; \
+      clone_pinned cloakquest3r     https://github.com/spyboy-productions/CloakQuest3r.git "${CLOAK_COMMIT}"; \
+      chmod -R a+rX /opt/origin-venv /opt/origin-tools; \
+      printf '#!/bin/sh\nexec /opt/origin-venv/bin/python /opt/origin-tools/zano-cfleak/zanocfleak.py "$@"\n' > /usr/local/bin/zano-cfleak; \
+      printf '#!/bin/sh\nexec /opt/origin-venv/bin/python /opt/origin-tools/cloudrip/cloudrip.py "$@"\n' > /usr/local/bin/cloudrip; \
+      printf '#!/bin/sh\nexec /opt/origin-venv/bin/python /opt/origin-tools/cloakquest3r/cloakquest3r.py "$@"\n' > /usr/local/bin/cloakquest3r; \
+      printf '#!/bin/sh\nexec /opt/origin-venv/bin/python /opt/origin-tools/origin-ip-bypass/main.py "$@"\n' > /usr/local/bin/origin-ip-bypass; \
+      chmod 0755 /usr/local/bin/zano-cfleak /usr/local/bin/cloudrip /usr/local/bin/cloakquest3r /usr/local/bin/origin-ip-bypass; \
+      apt-get purge -y --auto-remove git || true; \
+      rm -rf /var/lib/apt/lists/*; \
+    fi
+
 # Post-build & runtime smoke-check helper for verifying available worker binaries and data dirs.
 RUN cat <<'EOF' > /usr/local/bin/artex-toolcheck
 #!/bin/sh
@@ -163,7 +206,8 @@ echo "=== ARTEX Worker Tool Check ==="
 echo "arch: $(uname -m) | uid: $(id -u)"
 for c in curl openssl jq whois dig host nmap httpx nuclei ffuf katana subfinder bbot \
          sslscan testssl.sh testssl dnsx dnsrecon wafw00f whatweb gobuster \
-         feroxbuster gau waybackurls arjun wpscan sqlmap dalfox gitleaks trufflehog rg python3; do
+         feroxbuster gau waybackurls arjun wpscan sqlmap dalfox gitleaks trufflehog rg python3 \
+         zano-cfleak cloudrip cloakquest3r origin-ip-bypass; do
   if command -v "$c" >/dev/null 2>&1; then
     printf "  [OK]      %-14s %s\n" "$c" "$(command -v "$c")"
   else

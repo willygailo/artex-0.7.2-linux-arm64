@@ -101,8 +101,11 @@ ARTEX_LLM_STREAM_IDLE_TIMEOUT=3m
 `Dockerfile.worker` closes the tool-split gap by copying `nuclei`, `httpx`, `katana`, `subfinder`, `dalfox`, `/opt/nuclei-templates`, and `/opt/sqlmap` directly from the local `ghcr.io/baarai/artex:0.7.2` image (zero extra download) and installing `ripgrep`, `dig`, `sslscan`, `dnsrecon`, `wafw00f`, `whatweb`, `gobuster`, and `arjun` from Debian `bookworm`:
 
 ```bash
-# Default build (~815 MB)
+# Default build (~1.14 GB)
 docker build -t artex-worker-kali:0.7.2 -f artex-docker/Dockerfile.worker artex-docker
+
+# With audited origin-IP exposure tools (zano-cfleak, cloudrip, cloakquest3r, origin-ip-bypass)
+docker build --build-arg INSTALL_ORIGIN_IP_TOOLS=1 -t artex-worker-kali:0.7.2 -f artex-docker/Dockerfile.worker artex-docker
 
 # Optional full bbot parity (+~565 MB, includes isolated Python 3.12 runtime)
 docker build --build-arg INCLUDE_BBOT=1 -t artex-worker-kali:0.7.2 -f artex-docker/Dockerfile.worker artex-docker
