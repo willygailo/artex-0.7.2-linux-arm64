@@ -59,9 +59,10 @@ justify it, and every autonomous action passes through scope rules, approval gat
 > docker compose build artex && docker compose up -d
 > ```
 >
-> See [Docker-Run.md](Docker-Run.md) for profiles (`browser`, `scopesentry`, `scan`), tuning vars,
-> and `./update.sh backup`. For clean online/CI multi-stage builds without `.docker-staging/`, use
-> [`source-artex/Dockerfile.from-source`](source-artex/Dockerfile.from-source).
+> See [Docker-Run.md](Docker-Run.md) for ON/OFF, health checks, profiles (`browser`, `scopesentry`, `scan`),
+> and `./scripts/ops.sh backup`. For clean online/CI multi-stage builds without `.docker-staging/`, use
+> [`source-artex/Dockerfile.from-source`](source-artex/Dockerfile.from-source). *(Root `update.sh` and
+> `start.sh` were removed; `source-artex/start.sh` remains the container entrypoint.)*
 >
 > *(Legacy prebuilt GHCR instructions below remain preserved under `artex-docker/` and `W-Instalition.md`.)*
 
@@ -107,9 +108,8 @@ to fail with `No such image`).
 | **ScopeSentry Web UI** | http://localhost:8082 | Optional; initial password printed in `docker logs scope-sentry` |
 | **ScopeSentry MCP** | `http://scope-sentry:8082/mcp` | Internal only (`http (remote)` + `X-API-Key=ssk_<key>`) |
 
-> **Updating from upstream:** Use [`./update.sh`](update.sh) (`check`, `backup`, `artex <tag>`,
-> `scopesentry`, `sync-files`, `all`). Do **not** `git pull` from `BaaRai/ARTEX`, since this
-> repository uses prebuilt GHCR images and has its own Git history.
+> **Note:** Root `update.sh` was replaced by [`./scripts/ops.sh`](scripts/ops.sh) (`doctor`, `backup`).
+> This repository is built and maintained locally from [`source-artex/`](source-artex/).
 >
 > **On Docker Desktop for Windows or macOS**, add `-f docker-compose.desktop.yml` to ARTEX Compose
 > commands so agent isolation holds. See [Docker Desktop on Windows and macOS](#docker-desktop-on-windows-and-macos).
@@ -1092,19 +1092,15 @@ git stash pop             # only if you stashed
 
 Your data is unaffected: `./data`, the `pgdata` volume and `./skills` are not part of git history.
 
-#### Option 1: one-click update script
+#### Option 1: local ops & rebuild scripts (unified stack)
 
-Use [`./update.sh`](update.sh) from the repository root (do **not** `git pull` from
-`BaaRai/ARTEX`, since this repository tracks the prebuilt GHCR Docker bundle):
+Root `update.sh` and `start.sh` were replaced by local-only [`./scripts/ops.sh`](scripts/ops.sh)
+(`doctor`, `backup`) and [`./scripts/stage-tools.sh`](scripts/stage-tools.sh):
 
 ```bash
-./update.sh doctor           # Check Docker health, .env perms, Compose layers & skills
-./update.sh check            # Read-only check of upstream releases & Compose diffs
-./update.sh backup           # Back up Postgres DB + keys/ + ScopeSentry MongoDB (verified)
-./update.sh artex 0.7.3      # Backup, bump ARTEX_IMAGE_TAG, pull (--profile build-only) & restart
-./update.sh scopesentry      # Pull latest ScopeSentry & restart (keeps RAM limits, logs & artex-net)
-./update.sh sync-files       # Diff & merge upstream docker-compose.ghcr.yml / .env.example (keeps local overlays)
-./update.sh all              # Run check, artex (includes backup), and scopesentry
+./scripts/ops.sh doctor                # Health, .env perms, Compose, containers, UID & validate.sh
+./scripts/ops.sh backup                # Verified backup of artex-postgres + data/keys/ + ScopeSentry MongoDB
+./scripts/stage-tools.sh --binary-only && docker compose build artex && docker compose up -d artex
 ```
 
 See [W-Instalition.md](W-Instalition.md) and [Docker-Run.md](Docker-Run.md)

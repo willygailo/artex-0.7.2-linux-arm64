@@ -14,17 +14,17 @@ warn() { printf '\033[1;33m[WARN]\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31m[FAIL]\033[0m %s\n' "$*" >&2; errors=$((errors + 1)); }
 
 echo "=== 1. Shell script syntax (bash -n / sh -n) ==="
-for s in update.sh wordlists/fetch-seclists.sh scripts/validate.sh scripts/stage-tools.sh; do
+for s in scripts/ops.sh wordlists/fetch-seclists.sh scripts/validate.sh scripts/stage-tools.sh; do
   if bash -n "$s"; then
     pass "bash -n $s"
   else
     fail "bash -n $s"
   fi
 done
-if sh -n start.sh; then
-  pass "sh -n start.sh"
+if sh -n source-artex/start.sh; then
+  pass "sh -n source-artex/start.sh"
 else
-  fail "sh -n start.sh"
+  fail "sh -n source-artex/start.sh"
 fi
 
 echo

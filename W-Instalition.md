@@ -2,35 +2,146 @@
 
 ## Recommended: Unified Single-Build Setup (`0.3.15-unified`)
 
-This repository now defaults to **one self-contained Docker build** from [`source-artex/`](source-artex/) (`artex-unified:0.3.15-unified`) running as **non-root `UID 10001`** with persistent `./data/keys/jwt.key`, **43 CLI tools**, `/opt/nuclei-templates`, `/opt/wordlists`, and all **23 skills** — zero `ghcr.io/baarai/*` dependency.
+Complete step-by-step guide to set up **all 6 containers** on a fresh machine using the unified self-contained build from [`source-artex/`](source-artex/) (`artex-unified:0.3.15-unified`, non-root **`UID 10001`**, persistent `./data/keys/jwt.key`, **43 CLI tools**, `/opt/nuclei-templates`, `/opt/wordlists`, **23 skills**, **Playwright MCP**, and **ScopeSentry `v1.9.4`** — zero `ghcr.io/baarai/*` dependency).
+
+### Prerequisites
+
+- **Docker Engine** (24+) + **Docker Compose v2** (`docker compose version`)
+- **OpenSSL** (for random passwords)
+- **For fast local staging (`./scripts/stage-tools.sh`):** Go `1.26.x`, Node/npm (only if rebuilding UI with `--with-frontend`), and any local recon binaries you want bundled. *If you are on a fresh machine with fast internet and no pre-installed tools, build directly with [`source-artex/Dockerfile.from-source`](source-artex/Dockerfile.from-source) instead.*
+- **Disk / RAM:** ~6–8 GB free disk, 8 GB RAM recommended.
+
+### Step 1: Clone & Configure `.env`
 
 ```bash
-# 1. Configure unified .env (keep mode 600; set COMPOSE_PROFILES=browser,scopesentry to run all 6 containers)
-cp .env.example .env && chmod 600 .env
-# Fill in POSTGRES_PASSWORD, MONGO_INITDB_ROOT_PASSWORD, REDIS_PASSWORD (+ optional LLM key)
+git clone https://github.com/willygailo/artex-0.7.2-linux-arm64.git
+cd artex-0.7.2-linux-arm64
 
-# 2. Compile source-artex & stage local recon binaries, nuclei-templates, and sqlmap
-./scripts/stage-tools.sh                 # add --with-frontend after Next.js edits
-
-# 3. Create writable data dirs (for UID 10001) & build/start
-docker run --rm -v "$PWD/data:/data" postgres:16-alpine \
-  sh -c 'mkdir -p /data/artex /data/keys && chown -R 10001:10001 /data/artex /data/keys && chmod 700 /data/keys'
-docker compose build artex
-docker compose up -d
-
-# 4. Verify health, non-root UID, and installed tools
-docker compose ps
-docker exec artex id
-docker compose run --rm --entrypoint artex-toolcheck artex
+cp .env.example .env
+chmod 600 .env
 ```
 
-- **ARTEX Web UI:** `http://127.0.0.1:8787`
-- **Recording MITM Proxy:** `http://127.0.0.1:8788`
-- **Playwright MCP (internal only, verified live):** `http://playwright-mcp:8931/mcp` (`transport=http`, enabled in `mcp_servers`)
-- **ScopeSentry Web UI & MCP (verified live `v1.9.4`):** `http://127.0.0.1:8082` · `http://scope-sentry:8082/mcp` (`env: {"X-API-Key":"ssk_<your-key>"}`, enabled in `mcp_servers`)
-- **Active `.env` profiles:** `COMPOSE_PROFILES=browser,scopesentry` (all 6 core + sidecar containers start with a single `docker compose up -d`)
-- **LLM DB Profile:** In **System → LLM**, add your provider profile (e.g., `openai` format at `https://integrate.api.nvidia.com/v1` for NVIDIA NIM) — note that `v0.3.15` stores `llm_profiles.api_key` in Postgres directly without `secret.key` encryption, so keep `.env` and `./backups/` at `chmod 600`.
-- **MCP Setup Note:** Switch the default `browser` row from `stdio` (`npx`) to `http` (`http://playwright-mcp:8931/mcp`), and set `ScopeSentry` to `http://scope-sentry:8082/mcp` with `X-API-Key` in headers (`env` JSON); check **Visibility** for target agents (`Planning`, `Implementation`, `Auto`, `Penetration testing`, `Vulnerability retesting`).
+Generate strong random passwords (paste values directly into `.env` — do **not** put `$(...)` inside `.env`):
+
+```bash
+openssl rand -hex 24   # POSTGRES_PASSWORD
+openssl rand -hex 24   # MONGO_INITDB_ROOT_PASSWORD
+openssl rand -hex 24   # REDIS_PASSWORD
+```
+
+Key settings in `.env`:
+
+```dotenv
+# Start core only on first boot (faster); change to browser,scopesentry once sidecars are built/pulled
+COMPOSE_PROFILES=
+ARTEX_VERSION=0.3.15-unified
+ARTEX_BIND_ADDR=127.0.0.1
+
+POSTGRES_USER=artex
+POSTGRES_PASSWORD=<generated-password>
+POSTGRES_DB=artex
+
+# Optional fallback LLM env (also configure a UI profile in Step 5!)
+OPENAI_API_KEY=<your-api-key>
+ARTEX_LLM_PROVIDER=openai
+ARTEX_LLM_BASE_URL=https://integrate.api.nvidia.com/v1
+ARTEX_LLM_MODEL=qwen/qwen4-35b-a3b
+
+# Hardening, pacing & timeout controls
+ARTEX_UNTRUSTED_BOUNDARY=1
+ARTEX_FAILLOOP_REPEAT=3
+ARTEX_ANTIPOLL_REPEAT=3
+ARTEX_LLM_RESPONSE_HEADER_TIMEOUT=5m
+ARTEX_LLM_STREAM_IDLE_TIMEOUT=3m
+
+# Required when enabling --profile scopesentry
+MONGO_INITDB_ROOT_USERNAME=admin
+MONGO_INITDB_ROOT_PASSWORD=<generated-password>
+REDIS_PASSWORD=<generated-password>
+```
+
+### Step 2: Build & Start Core ARTEX (`artex` + `artex-postgres`)
+
+```bash
+# Compile source-artex & stage local recon tools, nuclei-templates, and sqlmap into .docker-staging/
+./scripts/stage-tools.sh                 # add --with-frontend after Next.js edits
+
+# Create persistent writable dirs owned by non-root UID 10001
+docker run --rm -v "$PWD/data:/data" postgres:16-alpine \
+  sh -c 'mkdir -p /data/artex /data/keys && chown -R 10001:10001 /data/artex /data/keys && chmod 700 /data/keys'
+
+# Build unified image (~15–30s with cached base) and start core stack
+docker compose build artex
+docker compose up -d
+```
+
+### Step 3: Start Optional Sidecars (`ScopeSentry` + `Playwright MCP`)
+
+*(Skip or run one at a time on slow internet links to avoid parallel download timeouts.)*
+
+```bash
+# ScopeSentry Web UI + MCP (internal :8082/mcp)
+docker compose --profile scopesentry up -d scopesentry-mongodb scopesentry-redis scope-sentry
+
+# Standalone Playwright MCP HTTP sidecar (internal :8931/mcp, builds Chromium once)
+docker compose --profile browser up -d --build playwright-mcp
+
+# Print ScopeSentry initial admin password (save it & change after login)
+docker logs scope-sentry | head -n 40
+```
+
+Once both sidecars are up, set `COMPOSE_PROFILES=browser,scopesentry` in `.env` so future `docker compose up -d` starts all 6 containers together automatically.
+
+### Step 4: Verify Stack Health & Tools
+
+```bash
+docker compose ps
+docker exec artex id                                       # expect uid=10001(artex)
+docker exec artex ls -lh /app/keys/jwt.key                 # persistent signing key
+docker exec artex artex-toolcheck                          # expect 43 [OK] tools, 23 skills
+curl -sS -o /dev/null -w "UI :8787 -> HTTP %{http_code}\n" http://127.0.0.1:8787/
+```
+
+### Step 5: Configure LLM Profile in Web UI (`System → LLM`)
+
+1. Open **`http://127.0.0.1:8787/`** and create your admin password on first run.
+2. Go to **System → LLM** and add a profile *(setting `.env` alone configures the fallback engine env, not a selectable UI profile row)*.
+   - Example (NVIDIA NIM): Format `openai`, Base URL `https://integrate.api.nvidia.com/v1`, Model `qwen/qwen4-35b-a3b`, paste your API key from `build.nvidia.com/settings/api-keys`.
+3. Click **Test Connection** and set it as the default active profile.
+4. *(Security note: `v0.3.15` stores `llm_profiles.api_key` in Postgres without `secret.key` encryption at rest — keep `.env` and `./backups/` strictly `chmod 600`.)*
+
+### Step 6: Configure Both HTTP MCP Servers (`System → MCP`)
+
+1. **ScopeSentry API Key:** Open **`http://127.0.0.1:8082`**, log in with the initial password from Step 3, and create an API key (`ssk_...`).
+2. **Open `http://127.0.0.1:8787/system/mcp/`:**
+   - **`browser`:** Switch from `STDIO` (`npx`) to **`HTTP`**, URL **`http://playwright-mcp:8931/mcp`**, toggle **ON**, and check **Visibility** for `Implementation`, `Auto`, `Penetration testing`, and `Vulnerability retesting`.
+   - **`ScopeSentry`:** Set **`HTTP`**, URL **`http://scope-sentry:8082/mcp`**, add header **`X-API-Key`** = `ssk_<your-key>` (stored in `mcp_servers.env` JSON), toggle **ON**, and check **Visibility** for `Planning`, `Implementation`, `Auto`, and `Penetration testing`.
+3. Click **Refresh / Discover tools** on both cards.
+
+*(Optional: verify MCP handshakes directly from inside `artex`.)*
+
+```bash
+docker exec artex curl -sS --max-time 5 -X POST http://playwright-mcp:8931/mcp \
+  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"artex-check","version":"1.0"}}}'
+```
+
+### Step 7: Run Your First Authorized Assessment
+
+Open [prompt.md](prompt.md) and copy **Template `#27` (Full-Autonomous Master Prompt)** — replace the two `{ blank }` placeholders with your **explicitly authorized** target and exclusions before starting the task.
+
+### Common Gotchas & Quick Fixes
+
+| Symptom | Cause | Fix |
+| :--- | :--- | :--- |
+| `npm ci` fails with `ECONNRESET` during Docker build | Parallel heavy downloads on slow internet | Use `./scripts/stage-tools.sh` + `docker compose build artex`, then build `playwright-mcp` separately |
+| `permission denied` writing `/app/data` or `/app/keys` | Host bind dir owned by `root` instead of `UID 10001` | Re-run the `chown -R 10001:10001 /data/artex /data/keys` command in Step 2 |
+| `System → LLM` list is empty despite `.env` key | `llm_profiles` DB table has 0 rows | Add a profile inside **System → LLM** (Step 5) |
+| `browser` MCP shows `No tools found yet` | Left on default `STDIO` (`npx`) without Node/Chromium in `artex` | Switch transport to **`HTTP`** at `http://playwright-mcp:8931/mcp` (Step 6) |
+| `ScopeSentry` MCP returns `401` | Missing or invalid `X-API-Key` header | Generate `ssk_...` in `:8082` UI and set `X-API-Key` header in `System → MCP` |
+| Need active ScopeSentry scan tasks | Only Web/MCP container running | Start optional worker node: `docker compose --profile scan up -d scopesentry-scan` |
+| Backup before upgrades | Protect DB + persistent JWT key | Run `./scripts/ops.sh backup` (creates verified archives under `backups/`) |
+
 - **Online/CI multi-stage build (no `.docker-staging/`):** use [`source-artex/Dockerfile.from-source`](source-artex/Dockerfile.from-source)
 - **Daily operations, tuning vars & backups:** see [Docker-Run.md](Docker-Run.md)
 
@@ -355,9 +466,7 @@ cd ../artex-docker
 docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml down
 ```
 
-- **Updating from upstream (`./update.sh`):**
-
-> **Important:** Do **not** run `git pull` from `BaaRai/ARTEX` — this repo uses the prebuilt GHCR images and has its own git history. Use [`update.sh`](update.sh) instead.
+- **Updating (Unified Local Build):** This repository is maintained locally — root `update.sh` and `start.sh` were replaced by [`scripts/ops.sh`](scripts/ops.sh) (`doctor`, `backup`). *(Legacy GHCR `update.sh` commands below are historical only.)*
 
 ```bash
 # Run full preflight check (perms, Compose layers, skills, running health)
