@@ -47,11 +47,23 @@ justify it, and every autonomous action passes through scope rules, approval gat
 > **Recommended: Unified Single-Build Stack (`0.3.15-unified`)** — Self-contained Docker build
 > from [`source-artex/`](source-artex/) with embedded Next.js UI, non-root `UID 10001`, persistent
 > `jwt.key` (`./data/keys`), Go hardening guards (`ARTEX_UNTRUSTED_BOUNDARY`,
-> `ARTEX_FAILLOOP_REPEAT`, `ARTEX_ANTIPOLL_REPEAT`), LLM stall timeouts, 27+ recon binaries,
-> `nuclei-templates`, `sqlmap`, `wordlists/`, and all **23 skills** — zero `ghcr.io/baarai/*`
-> dependency. See [Docker-Run.md](Docker-Run.md) (`./scripts/stage-tools.sh && docker compose build artex && docker compose up -d`).
+> `ARTEX_FAILLOOP_REPEAT`, `ARTEX_ANTIPOLL_REPEAT` + `ARTEX_ANTIPOLL_EXTRA_TOOLS`), pacing & budget
+> controls (`ARTEX_NOISE_PROFILE`, `ARTEX_TARGET_USER_AGENT`, `ARTEX_INTENT_BUDGET_TURNS`,
+> `ARTEX_TASK_BUDGET_TURNS`), LLM stall timeouts, URL-safe `ARTEX_PG_*` DSN assembly, **43 verified
+> CLI tools**, `nuclei-templates`, `sqlmap`, `wordlists/`, and all **23 skills** — zero
+> `ghcr.io/baarai/*` dependency.
 >
-> *(Legacy prebuilt GHCR instructions below remain available under `artex-docker/` and `W-Instalition.md`.)*
+> ```bash
+> cp .env.example .env && chmod 600 .env
+> ./scripts/stage-tools.sh
+> docker compose build artex && docker compose up -d
+> ```
+>
+> See [Docker-Run.md](Docker-Run.md) for profiles (`browser`, `scopesentry`, `scan`), tuning vars,
+> and `./update.sh backup`. For clean online/CI multi-stage builds without `.docker-staging/`, use
+> [`source-artex/Dockerfile.from-source`](source-artex/Dockerfile.from-source).
+>
+> *(Legacy prebuilt GHCR instructions below remain preserved under `artex-docker/` and `W-Instalition.md`.)*
 
 ---
 

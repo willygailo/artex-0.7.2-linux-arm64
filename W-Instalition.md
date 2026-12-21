@@ -1,6 +1,41 @@
-# Complete Step-by-Step Installation Guide (`ARTEX` + `Playwright Browser MCP` + `ScopeSentry`)
+# Complete Step-by-Step Installation Guide (`ARTEX Unified` + Optional `Playwright MCP` & `ScopeSentry`)
 
-This guide walks you through reproducing the full Docker setup in this repository from scratch:
+## Recommended: Unified Single-Build Setup (`0.3.15-unified`)
+
+This repository now defaults to **one self-contained Docker build** from [`source-artex/`](source-artex/) (`artex-unified:0.3.15-unified`) running as **non-root `UID 10001`** with persistent `./data/keys/jwt.key`, **43 CLI tools**, `/opt/nuclei-templates`, `/opt/wordlists`, and all **23 skills** — zero `ghcr.io/baarai/*` dependency.
+
+```bash
+# 1. Configure unified .env (keep mode 600; COMPOSE_PROFILES= starts core stack immediately)
+cp .env.example .env && chmod 600 .env
+# Fill in POSTGRES_PASSWORD (and optional OPENAI_API_KEY / ANTHROPIC_API_KEY / ScopeSentry passwords)
+
+# 2. Compile source-artex & stage local recon binaries, nuclei-templates, and sqlmap
+./scripts/stage-tools.sh                 # add --with-frontend after Next.js edits
+
+# 3. Create writable data dirs (for UID 10001) & build/start
+docker run --rm -v "$PWD/data:/data" postgres:16-alpine \
+  sh -c 'mkdir -p /data/artex /data/keys && chown -R 10001:10001 /data/artex /data/keys && chmod 700 /data/keys'
+docker compose build artex
+docker compose up -d
+
+# 4. Verify health, non-root UID, and installed tools
+docker compose ps
+docker exec artex id
+docker compose run --rm --entrypoint artex-toolcheck artex
+```
+
+- **ARTEX Web UI:** `http://127.0.0.1:8787`
+- **Recording MITM Proxy:** `http://127.0.0.1:8788`
+- **Optional Playwright MCP (`--profile browser`):** `docker compose --profile browser up -d` (`http://playwright-mcp:8931/mcp`)
+- **Optional ScopeSentry (`--profile scopesentry`):** `docker compose --profile scopesentry up -d` (`http://127.0.0.1:8082`)
+- **Online/CI multi-stage build (no `.docker-staging/`):** use [`source-artex/Dockerfile.from-source`](source-artex/Dockerfile.from-source)
+- **Daily operations, tuning vars & backups:** see [Docker-Run.md](Docker-Run.md)
+
+---
+
+## Legacy Prebuilt Stack Setup (`artex-docker/` — `ARTEX 0.7.2` GHCR)
+
+The legacy walkthrough below documents the older prebuilt multi-container GHCR setup preserved under [`artex-docker/`](artex-docker/) and [`scopesentry-docker/`](scopesentry-docker/):
 
 - **ARTEX `0.7.2`** (`http://localhost:8787`) — Web UI, API, recording proxy (`:8788`), PostgreSQL 16, and sandboxed task runner (`artex-runner`)
 - **Playwright `browser` MCP** (`http://playwright-mcp:8931/mcp`, internal only) — 25 browser automation tools via Streamable HTTP sidecar

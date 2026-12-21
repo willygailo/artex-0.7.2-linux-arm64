@@ -40,26 +40,33 @@ docker compose run --rm --entrypoint artex-toolcheck artex
 | `ARTEX_FAILLOOP_REPEAT` | `3` | Identical-error threshold before injecting loop-guard pivot hint |
 | `ARTEX_ANTIPOLL_REPEAT` | `3` | Identical-poll threshold before injecting anti-poll hint (`0` disables) |
 | `ARTEX_ANTIPOLL_EXTRA_TOOLS` | *(empty)* | Comma-separated extra tool names/prefixes (`foo_*`) for anti-poll |
+| `ARTEX_NOISE_PROFILE` | `off` | Worker pacing directive (`off` \| `quiet` \| `balanced` \| `aggressive`) |
+| `ARTEX_TARGET_USER_AGENT` | *(empty)* | Custom HTTP User-Agent directive injected into worker prompts |
+| `ARTEX_TASK_BUDGET_TURNS` | `0` | Fallback max turns for `planner` / `mainagent` when DB row is `0` |
+| `ARTEX_INTENT_BUDGET_TURNS` | `0` | Fallback max turns for `worker` when DB row is `0` |
 | `ARTEX_LLM_RESPONSE_HEADER_TIMEOUT` | `5m` | Max wait for LLM HTTP response headers |
 | `ARTEX_LLM_STREAM_IDLE_TIMEOUT` | `3m` | Max idle gap between SSE chunks before aborting stalled stream |
+| `ARTEX_JWT_KEY_DIR` | `/app/keys` | Persistent directory for `jwt.key` (mounted from `./data/keys`) |
 
 ### Unified URLs & Persistent Data
 
 - **ARTEX Web UI:** http://127.0.0.1:8787
 - **Recording MITM Proxy:** `http://127.0.0.1:8788`
-- **Playwright MCP (internal only):** `http://playwright-mcp:8931/mcp`
-- **ScopeSentry Web UI:** http://127.0.0.1:8082
-- **ScopeSentry MCP (internal only):** `http://scope-sentry:8082/mcp`
+- **Playwright MCP (internal only):** `http://playwright-mcp:8931/mcp` (`--profile browser`)
+- **ScopeSentry Web UI:** http://127.0.0.1:8082 (`--profile scopesentry`)
+- **ScopeSentry MCP (internal only):** `http://scope-sentry:8082/mcp` (`--profile scopesentry`)
 - **Persistent data:** `./data/artex/`, `./data/keys/` (`jwt.key`), `./data/scopesentry/`, and Docker volume `artex_pgdata`
 
-### Unified Logs & Lifecycle
+### Unified Logs, Backup & Lifecycle
 
 ```bash
 docker compose logs -f artex
-docker compose logs -f playwright-mcp
-docker compose logs -f scope-sentry
-docker compose down          # stop unified stack (keeps data & volumes)
-docker compose up -d --build # rebuild & restart after source changes
+docker compose --profile browser up -d playwright-mcp
+docker compose --profile scopesentry up -d scopesentry-mongodb scopesentry-redis scope-sentry
+docker compose down                 # stop unified stack (keeps data & volumes)
+./scripts/stage-tools.sh --binary-only && docker compose build artex && docker compose up -d
+./update.sh backup                  # verified dump of artex-postgres + data/keys/ (+ ScopeSentry if running)
+./scripts/validate.sh               # validate scripts, 23 skills, links, git hygiene & Compose configs
 ```
 
 ---

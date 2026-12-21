@@ -522,4 +522,8 @@ Workflow:
 | 25 | Autonomous Red Team Loop | `red-team-planner` | Full phased Docker Planner ↔ Worker lifecycle |
 | 26 | Origin IP Exposure Audit | `origin-ip-reveal` | Native-first + audited CF/CDN leak checks |
 
-> **Omitted intentionally:** Offensive defense-evasion / EDR-bypass prompts (`edr-bypass-re`) are excluded from this ready-to-use library so all templates stay focused on authorized, non-destructive security assessment and remediation.
+> **Unified Runtime (`0.3.15-unified`) Notes:**
+> - **Hardening & pacing controls (`.env`):** `ARTEX_UNTRUSTED_BOUNDARY=1`, `ARTEX_FAILLOOP_REPEAT=3`, `ARTEX_ANTIPOLL_REPEAT=3` (external/read tools; extend via `ARTEX_ANTIPOLL_EXTRA_TOOLS`), `ARTEX_NOISE_PROFILE=quiet|balanced|aggressive`, `ARTEX_TARGET_USER_AGENT`, `ARTEX_INTENT_BUDGET_TURNS`, and `ARTEX_TASK_BUDGET_TURNS`.
+> - **Default build tool availability:** 43 CLI tools are pre-installed (`subfinder`, `httpx`, `dnsx`, `katana`, `nuclei`, `ffuf`, `dalfox`, `sqlmap`, `nmap`, `sslscan`, `dnsrecon`, `wafw00f`, `whatweb`, `gobuster`, `arjun`, `gau`, `waybackurls`, `assetfinder`, `gospider`, `hakrawler`, `jsluice`, `tlsx`, `naabu`, `interactsh-client`, `rg`, etc.). Optional `bbot` and `zano-cfleak`/`cloudrip`/`cloakquest3r`/`origin-ip-bypass` require rebuilding with `INCLUDE_BBOT=1` or `INSTALL_ORIGIN_IP_TOOLS=1` — otherwise prompts `#1` and `#26` automatically rely on native tools (`subfinder`, `dnsx`, `dig`, `openssl`, `httpx`).
+> - **Optional sidecars:** Templates `#2`–`#4` require `--profile scopesentry` (and `--profile scan` for active scan nodes); template `#8` requires `--profile browser` (`http://playwright-mcp:8931/mcp`).
+> - **Omitted intentionally:** Offensive defense-evasion / EDR-bypass prompts (`edr-bypass-re`) are excluded from this ready-to-use library so all templates stay focused on authorized, non-destructive security assessment and remediation.
