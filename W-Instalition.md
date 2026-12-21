@@ -5,9 +5,9 @@
 This repository now defaults to **one self-contained Docker build** from [`source-artex/`](source-artex/) (`artex-unified:0.3.15-unified`) running as **non-root `UID 10001`** with persistent `./data/keys/jwt.key`, **43 CLI tools**, `/opt/nuclei-templates`, `/opt/wordlists`, and all **23 skills** — zero `ghcr.io/baarai/*` dependency.
 
 ```bash
-# 1. Configure unified .env (keep mode 600; COMPOSE_PROFILES= starts core stack immediately)
+# 1. Configure unified .env (keep mode 600; set COMPOSE_PROFILES=browser,scopesentry to run all 6 containers)
 cp .env.example .env && chmod 600 .env
-# Fill in POSTGRES_PASSWORD (and optional OPENAI_API_KEY / ANTHROPIC_API_KEY / ScopeSentry passwords)
+# Fill in POSTGRES_PASSWORD, MONGO_INITDB_ROOT_PASSWORD, REDIS_PASSWORD (+ optional LLM key)
 
 # 2. Compile source-artex & stage local recon binaries, nuclei-templates, and sqlmap
 ./scripts/stage-tools.sh                 # add --with-frontend after Next.js edits
@@ -26,8 +26,11 @@ docker compose run --rm --entrypoint artex-toolcheck artex
 
 - **ARTEX Web UI:** `http://127.0.0.1:8787`
 - **Recording MITM Proxy:** `http://127.0.0.1:8788`
-- **Optional Playwright MCP (`--profile browser`):** `docker compose --profile browser up -d` (`http://playwright-mcp:8931/mcp`)
-- **Optional ScopeSentry (`--profile scopesentry`):** `docker compose --profile scopesentry up -d` (`http://127.0.0.1:8082`)
+- **Playwright MCP (internal only, verified live):** `http://playwright-mcp:8931/mcp` (`transport=http`, enabled in `mcp_servers`)
+- **ScopeSentry Web UI & MCP (verified live `v1.9.4`):** `http://127.0.0.1:8082` · `http://scope-sentry:8082/mcp` (`env: {"X-API-Key":"ssk_<your-key>"}`, enabled in `mcp_servers`)
+- **Active `.env` profiles:** `COMPOSE_PROFILES=browser,scopesentry` (all 6 core + sidecar containers start with a single `docker compose up -d`)
+- **LLM DB Profile:** In **System → LLM**, add your provider profile (e.g., `openai` format at `https://integrate.api.nvidia.com/v1` for NVIDIA NIM) — note that `v0.3.15` stores `llm_profiles.api_key` in Postgres directly without `secret.key` encryption, so keep `.env` and `./backups/` at `chmod 600`.
+- **MCP Setup Note:** Switch the default `browser` row from `stdio` (`npx`) to `http` (`http://playwright-mcp:8931/mcp`), and set `ScopeSentry` to `http://scope-sentry:8082/mcp` with `X-API-Key` in headers (`env` JSON); check **Visibility** for target agents (`Planning`, `Implementation`, `Auto`, `Penetration testing`, `Vulnerability retesting`).
 - **Online/CI multi-stage build (no `.docker-staging/`):** use [`source-artex/Dockerfile.from-source`](source-artex/Dockerfile.from-source)
 - **Daily operations, tuning vars & backups:** see [Docker-Run.md](Docker-Run.md)
 

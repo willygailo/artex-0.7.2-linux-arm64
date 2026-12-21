@@ -33,7 +33,7 @@ docker compose run --rm --entrypoint artex-toolcheck artex
 
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
-| `COMPOSE_PROFILES` | *(empty)* | Set `browser`, `scopesentry`, or `scan` (or pass `--profile ...`) |
+| `COMPOSE_PROFILES` | `browser,scopesentry` *(active in `.env`)* | Blank in `.env.example` for fast core-only first boot; set `browser,scopesentry` (and optional `scan`) once built/pulled |
 | `INSTALL_ORIGIN_IP_TOOLS` | `0` | Set `1` to clone/build 4 audited origin-IP repos when network is fast |
 | `INCLUDE_BBOT` | `0` | Set `1` to install `bbot` in isolated `/opt/bbot` venv |
 | `ARTEX_UNTRUSTED_BOUNDARY` | `1` | Nonce-based prompt-injection framing for external tool outputs |

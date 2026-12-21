@@ -61,7 +61,7 @@ Every release and fix follows these practices:
 
 | Tag / Milestone | Highlights |
 | :--- | :--- |
-| **`0.3.15-unified` (local `main`)** | Unified self-contained Docker build from `source-artex/`, non-root `UID 10001`, persistent `./data/keys/jwt.key`, `scripts/stage-tools.sh`, `Dockerfile.from-source`, standalone `Dockerfile.playwright-mcp`, Go hardening/pacing/budget/timeout controls, 43 verified CLI tools, 23 skills, CI `go test`, and unified `./update.sh backup` |
+| **`0.3.15-unified` (local `main`)** | Unified self-contained Docker build from `source-artex/`, non-root `UID 10001`, persistent `./data/keys/jwt.key`, `scripts/stage-tools.sh`, `Dockerfile.from-source`, standalone `Dockerfile.playwright-mcp`, live-verified 6-container stack (`artex`, `artex-postgres`, `artex-playwright-mcp`, `scope-sentry` `v1.9.4`, `scopesentry-mongodb`, `scopesentry-redis`), both HTTP MCP handshakes verified, Go hardening/pacing/budget/timeout controls, 43 verified CLI tools, 23 skills, CI `go test`, and unified `./update.sh backup` |
 | **[`v0.7.2-tools.1`](https://github.com/willygailo/artex-0.7.2-linux-arm64/releases/tag/v0.7.2-tools.1)** | Added 7 new security-audit skills (21 total), optional `Dockerfile.worker` + `docker-compose.worker-tools.yml`, `prompt.md` library (`#0`–`#24`), ScopeSentry plugin staging mounts, and updated docs |
 | **[`v0.7.2`](https://github.com/willygailo/artex-0.7.2-linux-arm64/releases/tag/v0.7.2)** | Initial stable packaged release: ARTEX `0.7.2` + Playwright MCP + ScopeSentry Docker setup, `update.sh`, `W-Instalition.md`, and `SHA256SUMS` |
 
