@@ -31,3 +31,26 @@ func TestResolveJWTKeyDir(t *testing.T) {
 		t.Fatalf("expected persisted jwt key to reload identically")
 	}
 }
+
+func TestEnvTurnBudgetFallback(t *testing.T) {
+	t.Setenv("ARTEX_INTENT_BUDGET_TURNS", "15")
+	t.Setenv("ARTEX_TASK_BUDGET_TURNS", "60")
+
+	if got := envTurnBudgetFallback("worker"); got != 15 {
+		t.Fatalf("worker budget: got %d, want 15", got)
+	}
+	if got := envTurnBudgetFallback("planner"); got != 60 {
+		t.Fatalf("planner budget: got %d, want 60", got)
+	}
+	if got := envTurnBudgetFallback("mainagent"); got != 60 {
+		t.Fatalf("mainagent budget: got %d, want 60", got)
+	}
+	if got := envTurnBudgetFallback("other"); got != 0 {
+		t.Fatalf("other budget: got %d, want 0", got)
+	}
+
+	t.Setenv("ARTEX_INTENT_BUDGET_TURNS", "invalid")
+	if got := envTurnBudgetFallback("worker"); got != 0 {
+		t.Fatalf("invalid budget should return 0, got %d", got)
+	}
+}

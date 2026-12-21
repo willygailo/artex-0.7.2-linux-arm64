@@ -301,15 +301,38 @@ func (s *Server) restoreTaskRuntimes() {
 	}
 }
 
-// agentMaxTurns returns the configured max_turns for an agent key (0 = unlimited,
-// also the fallback when no DB or no row).
-func (s *Server) agentMaxTurns(key string) int {
-	if s.m.pg == nil {
+// envTurnBudgetFallback resolves optional env turn-budget defaults when the DB
+// agent row leaves max_turns unset (0).
+func envTurnBudgetFallback(key string) int {
+	envName := ""
+	switch key {
+	case "worker":
+		envName = "ARTEX_INTENT_BUDGET_TURNS"
+	case "planner", "mainagent":
+		envName = "ARTEX_TASK_BUDGET_TURNS"
+	default:
 		return 0
 	}
-	a, err := s.m.pg.GetAgentByKey(key)
-	if err != nil || a == nil {
+	raw := strings.TrimSpace(os.Getenv(envName))
+	if raw == "" {
 		return 0
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
+}
+
+// agentMaxTurns returns the configured max_turns for an agent key (0 = unlimited,
+// falling back to ARTEX_INTENT_BUDGET_TURNS / ARTEX_TASK_BUDGET_TURNS when unset).
+func (s *Server) agentMaxTurns(key string) int {
+	if s.m.pg == nil {
+		return envTurnBudgetFallback(key)
+	}
+	a, err := s.m.pg.GetAgentByKey(key)
+	if err != nil || a == nil || a.MaxTurns <= 0 {
+		return envTurnBudgetFallback(key)
 	}
 	return a.MaxTurns
 }

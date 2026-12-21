@@ -243,3 +243,27 @@ func (h *hardenedTool) Call(ctx context.Context, in json.RawMessage, tc *actool.
 	}
 	return res, nil
 }
+
+// noiseAndUABlock returns an optional system-prompt directive derived from
+// ARTEX_NOISE_PROFILE (off|quiet|balanced|aggressive) and ARTEX_TARGET_USER_AGENT.
+func noiseAndUABlock() string {
+	profile := strings.ToLower(strings.TrimSpace(os.Getenv("ARTEX_NOISE_PROFILE")))
+	ua := strings.TrimSpace(os.Getenv("ARTEX_TARGET_USER_AGENT"))
+	var lines []string
+
+	switch profile {
+	case "quiet":
+		lines = append(lines, "- Noise profile: QUIET — prefer passive recon first, keep concurrency low (1-2 workers/threads), add delays between active probes, and stop immediately on 429/rate-limit signals.")
+	case "balanced":
+		lines = append(lines, "- Noise profile: BALANCED — use moderate concurrency and request rates, avoid unnecessary bursts, and back off when encountering 429/WAF throttling.")
+	case "aggressive":
+		lines = append(lines, "- Noise profile: AGGRESSIVE — higher throughput is permitted strictly inside the authorized target scope; still back off on sustained 5xx/timeouts to avoid harming target availability.")
+	}
+	if ua != "" {
+		lines = append(lines, fmt.Sprintf("- Target HTTP User-Agent: set %q on active HTTP requests whenever the tool supports a custom User-Agent.", ua))
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return "\n\n[Assessment Pacing & Identification]\n" + strings.Join(lines, "\n")
+}

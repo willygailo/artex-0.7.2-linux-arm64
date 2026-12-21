@@ -170,3 +170,24 @@ func TestHardenedTool_AntiPollGuard(t *testing.T) {
 		t.Fatalf("expected extra tool pattern custom_* to trigger anti-poll guard, got: %q", rc.Flatten())
 	}
 }
+
+func TestNoiseAndUABlock(t *testing.T) {
+	t.Setenv("ARTEX_NOISE_PROFILE", "")
+	t.Setenv("ARTEX_TARGET_USER_AGENT", "")
+	if got := noiseAndUABlock(); got != "" {
+		t.Fatalf("expected empty block when unset, got %q", got)
+	}
+
+	t.Setenv("ARTEX_NOISE_PROFILE", "quiet")
+	t.Setenv("ARTEX_TARGET_USER_AGENT", "ARTEX-Authorized-Test/1.0")
+	got := noiseAndUABlock()
+	if !strings.Contains(got, "QUIET") || !strings.Contains(got, "ARTEX-Authorized-Test/1.0") {
+		t.Fatalf("expected quiet profile and UA in block, got %q", got)
+	}
+
+	t.Setenv("ARTEX_NOISE_PROFILE", "off")
+	t.Setenv("ARTEX_TARGET_USER_AGENT", "")
+	if got := noiseAndUABlock(); got != "" {
+		t.Fatalf("expected empty block for off profile, got %q", got)
+	}
+}
