@@ -7,6 +7,7 @@ import (
 	"log"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
@@ -85,13 +86,13 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 				}
 				cl, err := connectMCP(ctx, m)
 				if err != nil {
-					log.Printf("[mcp] %s 连接失败: %v", m.Name, err)
+					log.Printf("[mcp] %s connection failed: %v", m.Name, err)
 					continue
 				}
 				closers = append(closers, cl)
 				ts, err := cl.Tools(ctx)
 				if err != nil {
-					log.Printf("[mcp] %s tools/list 失败: %v", m.Name, err)
+					log.Printf("[mcp] %s tools/list failed: %v", m.Name, err)
 					continue
 				}
 				for _, t := range ts {
@@ -187,6 +188,16 @@ func idSet(ids []int64) map[int64]bool {
 	return m
 }
 
+// hasCJK reports whether s contains any Han (CJK) rune.
+func hasCJK(s string) bool {
+	for _, r := range s {
+		if unicode.Is(unicode.Han, r) {
+			return true
+		}
+	}
+	return false
+}
+
 // seedPrompts writes each built-in agent's code-default prompt body into
 // agent_prompts on startup — first-insert only (SeedPromptIfEmpty is a no-op once
 // any version exists), so the DB becomes the authoritative editable source while
@@ -195,11 +206,61 @@ func seedPrompts(pg *db.DB) {
 	for key, tmpl := range agent.BuiltinPromptSeeds() {
 		a, err := pg.GetAgentByKey(key)
 		if err != nil || a == nil {
-			log.Printf("[prompts] seed %s 跳过: agent 不存在 (%v)", key, err)
+			log.Printf("[prompts] seed %s skipped: agent does not exist (%v)", key, err)
 			continue
 		}
 		if err := pg.SeedPromptIfEmpty(a.ID, tmpl); err != nil {
-			log.Printf("[prompts] seed %s 失败: %v", key, err)
+			log.Printf("[prompts] seed %s failed: %v", key, err)
+		}
+	}
+	const englishPromptsFlag = "english_prompts_v1"
+	if v, _, err := pg.GetSetting(englishPromptsFlag); err == nil && v != "true" {
+		builtinSeeds := agent.BuiltinPromptSeeds()
+		seeds := make(map[string]string, len(builtinSeeds)+2)
+		for k, tmpl := range builtinSeeds {
+			seeds[k] = tmpl
+		}
+		seeds["reporter"] = agent.ReporterDefaultPrompt
+		seeds[db.FindingRetestAgentKey] = agent.RetesterDefaultPrompt
+		allReady := true
+		for key, tmpl := range seeds {
+			if hasCJK(tmpl) {
+				log.Printf("[prompts] %s skipped %s: code default still contains CJK", englishPromptsFlag, key)
+				allReady = false
+				continue
+			}
+			a, err := pg.GetAgentByKey(key)
+			if err != nil {
+				log.Printf("[prompts] %s lookup %s failed: %v", englishPromptsFlag, key, err)
+				allReady = false
+				continue
+			}
+			if a == nil {
+				continue
+			}
+			if key == "reporter" && (a.Name == "报告撰写" || hasCJK(a.Description)) {
+				log.Printf("[prompts] reporter agent still has legacy Chinese metadata (name=%q); leaving unchanged", a.Name)
+			}
+			cur, err := pg.CurrentPrompt(a.ID)
+			if err != nil {
+				log.Printf("[prompts] %s read %s prompt failed: %v", englishPromptsFlag, key, err)
+				allReady = false
+				continue
+			}
+			if cur == "" || !hasCJK(cur) {
+				continue
+			}
+			if _, err := pg.SavePrompt(a.ID, tmpl, "English default (v1)", "system"); err != nil {
+				log.Printf("[prompts] %s save %s failed: %v", englishPromptsFlag, key, err)
+				allReady = false
+				continue
+			}
+			log.Printf("[prompts] migrated %s prompt from Chinese to English default (v1)", key)
+		}
+		if allReady {
+			if err := pg.SetSetting(englishPromptsFlag, "true"); err != nil {
+				log.Printf("[prompts] failed to set %s: %v", englishPromptsFlag, err)
+			}
 		}
 	}
 }
@@ -218,7 +279,7 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 		schema, _ := json.Marshal(s.Schema)
 		agents, _ := json.Marshal(s.Agents)
 		if err := pg.SeedTool(s.Key, s.Desc, schema, agents); err != nil {
-			log.Printf("[tools] seed %s 失败: %v", s.Key, err)
+			log.Printf("[tools] seed %s failed: %v", s.Key, err)
 		}
 	}
 	// Seed the traffic host tools so they're bindable per-agent like built-ins.
@@ -229,17 +290,69 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 	for _, t := range traffic.SeedToolMetas() {
 		schema, _ := json.Marshal(t.InputSchema())
 		if err := pg.SeedTool(t.Name(), t.Description(), schema, trafficAgents); err != nil {
-			log.Printf("[tools] seed %s 失败: %v", t.Name(), err)
+			log.Printf("[tools] seed %s failed: %v", t.Name(), err)
+		}
+	}
+	const englishToolsFlag = "english_tools_v1"
+	if v, _, err := pg.GetSetting(englishToolsFlag); err == nil && v != "true" {
+		type toolSeed struct {
+			key    string
+			desc   string
+			schema json.RawMessage
+		}
+		var seeds []toolSeed
+		for _, s := range agent.BuiltinToolSeeds() {
+			schema, _ := json.Marshal(s.Schema)
+			seeds = append(seeds, toolSeed{key: s.Key, desc: s.Desc, schema: schema})
+		}
+		for _, t := range traffic.SeedToolMetas() {
+			schema, _ := json.Marshal(t.InputSchema())
+			seeds = append(seeds, toolSeed{key: t.Name(), desc: t.Description(), schema: schema})
+		}
+		rows, err := pg.ListTools()
+		if err != nil {
+			log.Printf("[tools] %s failed to list tools: %v", englishToolsFlag, err)
+		} else {
+			byKey := make(map[string]*db.Tool, len(rows))
+			for _, row := range rows {
+				byKey[row.Key] = row
+			}
+			allReady := true
+			for _, s := range seeds {
+				if hasCJK(s.desc) || hasCJK(string(s.schema)) {
+					log.Printf("[tools] %s skipped %s: code default still contains CJK", englishToolsFlag, s.key)
+					allReady = false
+					continue
+				}
+				row := byKey[s.key]
+				if row == nil || !row.System {
+					continue
+				}
+				if !hasCJK(row.Description) && !hasCJK(string(row.Schema)) {
+					continue
+				}
+				if err := pg.RefreshToolDefaults(s.key, s.desc, s.schema); err != nil {
+					log.Printf("[tools] %s refresh %s failed: %v", englishToolsFlag, s.key, err)
+					allReady = false
+					continue
+				}
+				log.Printf("[tools] migrated %s description/schema from Chinese to English default (v1)", s.key)
+			}
+			if allReady {
+				if err := pg.SetSetting(englishToolsFlag, "true"); err != nil {
+					log.Printf("[tools] failed to set %s: %v", englishToolsFlag, err)
+				}
+			}
 		}
 	}
 	// bashInteractiveShellNote is appended to Bash's description ONLY for agents whose
 	// interactive_shell is on, so Bash points at shell_open for interactive programs
 	// without ever referencing a tool that isn't injected (§14.1/§14.2).
-	const bashInteractiveShellNote = "\n\n需要【交互输入】的程序（msfconsole / ssh 交互登录 / mysql、psql、python 等 REPL / 密码或 yes/no 提示 / nc 反弹 shell）不要用 Bash（它没有 stdin、会卡住），改用 shell_open 开交互会话（用完 shell_close）。一次性、非交互命令仍用 Bash。"
+	const bashInteractiveShellNote = "\n\nFor programs requiring interactive input (msfconsole, interactive ssh login, REPLs such as mysql/psql/python, password or yes/no prompts, nc reverse shells), do NOT use Bash (it has no stdin and will hang). Use shell_open to start an interactive session instead (and shell_close when done). Keep using Bash for one-shot non-interactive commands."
 	agent.ToolResolve = func(ctx context.Context, agentKey string, tools []actool.CoreTool) []actool.CoreTool {
 		rows, err := pg.ListTools()
 		if err != nil {
-			log.Printf("[tools] 读取工具表失败，按代码默认放行: %v", err)
+			log.Printf("[tools] failed to read tools table, falling back to code defaults: %v", err)
 			return tools
 		}
 		byKey := make(map[string]*db.Tool, len(rows))
@@ -297,7 +410,7 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 			}
 		}
 		if len(shellHints) > 0 {
-			note := "\n\n以下工具已安装在此 bash 环境中，可直接通过 Bash 调用：\n" + strings.Join(shellHints, "\n")
+			note := "\n\nThe following tools are installed in this bash environment and can be invoked directly via Bash:\n" + strings.Join(shellHints, "\n")
 			for i, t := range out {
 				if t.Name() == "Bash" {
 					out[i] = agent.DecorateTool(t, t.Description()+note, t.InputSchema())

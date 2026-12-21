@@ -462,7 +462,7 @@ func buildCompressionInput(g *coldGraph, b block, nodeByID map[int64]*db.Node) s
 		memberSet[m] = true
 	}
 	var sb strings.Builder
-	sb.WriteString("【成员节点（要压缩的）】：\n")
+	sb.WriteString("[Member nodes (to be compressed)]:\n")
 	for _, m := range b.Members {
 		n := nodeByID[m]
 		kind := "fact"
@@ -485,18 +485,18 @@ func buildCompressionInput(g *coldGraph, b block, nodeByID map[int64]*db.Node) s
 	for _, m := range b.Members {
 		for _, to := range g.children[m] {
 			if memberSet[to] {
-				edgeLines = append(edgeLines, fmt.Sprintf("- #%d 产出/派生→ #%d", m, to))
+				edgeLines = append(edgeLines, fmt.Sprintf("- #%d yielded/derived -> #%d", m, to))
 			}
 		}
 	}
 	if len(edgeLines) > 0 {
-		sb.WriteString("\n【成员之间的血缘边（父→子）】：\n")
+		sb.WriteString("\n[Lineage edges among members (parent -> child)]:\n")
 		sort.Strings(edgeLines)
 		sb.WriteString(strings.Join(edgeLines, "\n"))
 		sb.WriteByte('\n')
 	}
 	if len(b.Anchors) > 0 {
-		sb.WriteString("\n【共同父 / 上下文锚（不是成员，只用于理解这些结果从哪个意图探出）】：\n")
+		sb.WriteString("\n[Shared parent / context anchors (NOT members; only provided to show which intent yielded these results)]:\n")
 		for _, a := range b.Anchors {
 			n := nodeByID[a]
 			state := ""
@@ -530,19 +530,19 @@ func (c *Compactor) compress(ctx context.Context, g *coldGraph, b block, nodeByI
 }
 
 // compressionSystemPrompt is the §4 body prompt.
-const compressionSystemPrompt = `你在压缩一组【彼此关联】的探索节点，产出一段综合结论(body)，供规划者快速掌握"这一片已经探明了什么"。
+const compressionSystemPrompt = `You are compressing a group of [related] exploration nodes into a synthesized digest body so the planner can quickly grasp "what this region has already established."
 
-输入是一个连通子图：
-- 节点：每条是一个意图或事实的 summary（一句话），带 id、类型(intent/fact)、state、confidence(若有)。
-- 关系：节点之间的血缘边（A 派生自 B / A 产出 B），说明它们如何串联。
-- 若节点间没有直接血缘边、但同属一个上游意图（会另给出该上游意图作为"共同父 #p"），则按"这个意图（#p）探到了什么"来综合它们——共同父只是上下文锚、不是要压缩的成员。
+The input is a connected subgraph:
+- Nodes: each line is a one-sentence summary of an intent or fact, with id, kind (intent/fact), state, and confidence (if present).
+- Relationships: lineage edges between nodes (A derived from B / A yielded B) explaining how they chain together.
+- If nodes lack direct edges between them but share an upstream intent (provided separately as "shared parent #p"), synthesize them as "what intent (#p) uncovered"—the shared parent is only a context anchor, not a member to compress.
 
-据此写一段 body：
-1. 综合、不罗列：顺着关系把因果串起来（哪个事实催生哪个意图、哪条意图产出了哪个结论），讲成"这一片探索得出了什么"，不要把每条 summary 抄一遍。
-2. 保留区分度：彼此不同的结论分别说清，别揉成一句笼统的话。
-3. 保留证据强度：带 confidence 的结论标出 observed / inferred；inferred 的否定/存疑结论要点明它只是推断、可复核，别写成定论。
-4. 带上 id：每条结论后标注来源节点 id（如"…（#12,#28）"），让规划者能按 id 还原原节点。
-5. 正向陈述、只写输入里有的：不脑补、不引入输入中没有的判断。
-6. 长度随内容自适应：结论少就短，多且互不相同就写够——但整体显著短于所有输入 summary 的总和。
+Write the body following these rules:
+1. Synthesize rather than list: follow the causal chain (which fact triggered which intent, which intent produced which conclusion) and summarize "what this slice of exploration found"—do not copy each summary verbatim.
+2. Preserve distinctions: keep distinct conclusions clearly separated instead of blurring them into one vague sentence.
+3. Preserve evidence strength: keep observed / inferred tags when present; make clear that inferred negative or uncertain conclusions are only inferences that may be re-checked, not settled fact.
+4. Cite node IDs: append source node IDs after each conclusion (e.g., "... (#12, #28)") so the planner can expand back to the original nodes.
+5. Be factual and grounded strictly in the input: do not extrapolate or add judgments absent from the input.
+6. Scale length to content: keep it brief when conclusions are few and thorough when distinct findings are many—while remaining significantly shorter than the sum of all input summaries.
 
-只输出 body 正文本身。`
+Output only the synthesized body text in English.`
