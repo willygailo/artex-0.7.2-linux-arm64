@@ -112,7 +112,7 @@ fi
 echo
 echo "=== 4. Git hygiene (no tracked secrets/runtime data) ==="
 if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  tracked_bad="$(git ls-files | grep -E '(^|/)\.env$|^artex-docker/keys/|^artex-docker/data/|^scopesentry-docker/data/|^backups/|\.pem$|\.key$|^W-skills\.zip$' || true)"
+  tracked_bad="$(git ls-files | grep -E '(^|/)\.env$|^artex-docker/keys/|^artex-docker/data/|^scopesentry-docker/data/|^source-artex/data/|^source-artex/dist/|^backups/|\.pem$|\.key$|^W-skills\.zip$|^ARTEX-main\.zip$' || true)"
   if [[ -n "$tracked_bad" ]]; then
     echo "$tracked_bad" >&2
     fail "Sensitive/runtime files are tracked by git"
@@ -157,6 +157,18 @@ if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; 
     pass "ScopeSentry Compose config valid"
   else
     fail "ScopeSentry Compose config failed"
+  fi
+
+  if [[ -f source-artex/docker-compose.dev.yml ]]; then
+    if (
+      export POSTGRES_PASSWORD=validate-placeholder
+      cd source-artex
+      docker compose -f docker-compose.dev.yml config --quiet
+    ); then
+      pass "source-artex dev Compose config valid"
+    else
+      fail "source-artex dev Compose config failed"
+    fi
   fi
 else
   warn "docker compose not available; skipped Compose syntax validation"

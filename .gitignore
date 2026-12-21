@@ -40,4 +40,14 @@ Thumbs.db
 
 # Imported plugin archives & local staging (may contain API keys)
 W-skills.zip
+ARTEX-main.zip
 scopesentry-docker/plugins/
+
+# Side-by-side original source dev runtime/build artifacts (source-artex/)
+source-artex/.env
+source-artex/data/
+source-artex/dist/
+source-artex/server/webui/dist/
+source-artex/web/node_modules/
+source-artex/web/.next/
+source-artex/web/out/
