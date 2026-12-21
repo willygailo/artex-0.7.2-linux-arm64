@@ -1,8 +1,11 @@
 # Optional Compose overlay to run ARTEX tasks with the custom worker image built
 # from Dockerfile.worker — without modifying upstream docker-compose.ghcr.yml.
 #
-# Build first:
+# Build first (default ~815 MB, copies nuclei/httpx/katana/subfinder/dalfox/sqlmap from local panel image):
 #   docker build -t artex-worker-kali:0.7.2 -f artex-docker/Dockerfile.worker artex-docker
+#   (Optional full bbot parity +~565 MB: add --build-arg INCLUDE_BBOT=1)
+#
+# Activate automatically via ./update.sh by setting ARTEX_USE_CUSTOM_WORKER=1 in artex-docker/.env.
 #
 # Usage (from artex-docker/):
 #   docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml -f docker-compose.local.yml -f docker-compose.worker-tools.yml up -d

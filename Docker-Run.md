@@ -98,12 +98,23 @@ ARTEX_LLM_STREAM_IDLE_TIMEOUT=3m
 
 ### Custom Worker Image Check
 
+`Dockerfile.worker` closes the tool-split gap by copying `nuclei`, `httpx`, `katana`, `subfinder`, `dalfox`, `/opt/nuclei-templates`, and `/opt/sqlmap` directly from the local `ghcr.io/baarai/artex:0.7.2` image (zero extra download) and installing `ripgrep`, `dig`, `sslscan`, `dnsrecon`, `wafw00f`, `whatweb`, `gobuster`, and `arjun` from Debian `bookworm`:
+
 ```bash
+# Default build (~815 MB)
 docker build -t artex-worker-kali:0.7.2 -f artex-docker/Dockerfile.worker artex-docker
-docker run --rm --entrypoint artex-toolcheck artex-worker-kali:0.7.2
+
+# Optional full bbot parity (+~565 MB, includes isolated Python 3.12 runtime)
+docker build --build-arg INCLUDE_BBOT=1 -t artex-worker-kali:0.7.2 -f artex-docker/Dockerfile.worker artex-docker
+
+# Verify under real read-only UID 10001 sandbox posture
+docker run --rm --read-only --tmpfs /tmp --tmpfs /home/exec -e HOME=/home/exec -u 10001:10001 \
+  --entrypoint artex-toolcheck artex-worker-kali:0.7.2
 ```
 
 For verified extra binaries (`dnsx`, `gau`, `gitleaks`, `feroxbuster`, `testssl.sh`), pass `INSTALL_EXTRA_TOOLS=1` together with pinned release URLs and verified `SHA256` checksums (fails closed if a checksum is missing or mismatches).
+
+> **Note on `EGRESS_MODE=unset/off` log warning:** The optional upstream `docker-compose.egress.yml` overlay is not bundled in this GHCR distribution. Per-task `artex-egress-proxy` containers still run under `ARTEX_SANDBOX=required` to enforce task scope and chain HTTP/HTTPS traffic through `:8788`.
 
 ### Multi-LLM Worker Rotation
 

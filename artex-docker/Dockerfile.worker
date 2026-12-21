@@ -1,24 +1,77 @@
-# Optional custom ARTEX worker image adding DNS, TLS, web-enum, and hygiene CLI tools.
-# Keeps all built-in ARTEX worker binaries, /opt/nuclei-templates, /opt/bbot, and /opt/wordlists.
+# Optional custom ARTEX worker image closing the artex vs artex-worker tool-split gap.
+# Copies static Go recon binaries, nuclei templates, and sqlmap directly from the local
+# ghcr.io/baarai/artex:${ARTEX_IMAGE_TAG} image (zero extra download), installs Debian
+# bookworm DNS/TLS/web-audit/ripgrep packages, and keeps /opt/wordlists intact.
 #
 # Pre-check base image OS and user on your Docker host first:
 #   docker run --rm --entrypoint sh ghcr.io/baarai/artex-worker:0.7.2 -c 'id; cat /etc/os-release'
 #
-# Build (from repo root, matching your host arch amd64 or arm64):
+# Build (default ~815 MB — includes nuclei, httpx, katana, subfinder, dalfox, sqlmap, rg, etc.):
 #   docker build -t artex-worker-kali:0.7.2 -f artex-docker/Dockerfile.worker artex-docker
 #
-# Run with the Compose overlay (leaves upstream docker-compose.ghcr.yml untouched):
-#   cd artex-docker
-#   docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml -f docker-compose.worker-tools.yml up -d
+# Build with full bbot parity (+~565 MB, includes isolated Python 3.12 runtime):
+#   docker build --build-arg INCLUDE_BBOT=1 -t artex-worker-kali:0.7.2 -f artex-docker/Dockerfile.worker artex-docker
+#
+# Activate in artex-docker/.env (keeps upstream docker-compose.ghcr.yml untouched):
+#   ARTEX_USE_CUSTOM_WORKER=1
+#   ./update.sh artex   # or pass -f docker-compose.worker-tools.yml to docker compose
 
 ARG ARTEX_IMAGE_TAG=0.7.2
-FROM ghcr.io/baarai/artex-worker:${ARTEX_IMAGE_TAG}
+ARG INCLUDE_BBOT=0
+
+FROM ghcr.io/baarai/artex:${ARTEX_IMAGE_TAG} AS artex_panel
+FROM ghcr.io/baarai/artex-worker:${ARTEX_IMAGE_TAG} AS worker_base
+
+# Conditional zero-bloat bbot payload (Python 3.12 runtime + /opt/bbot venv).
+FROM worker_base AS bbot_payload_0
+USER root
+RUN mkdir -p /bbot-payload
+
+FROM worker_base AS bbot_payload_1
+USER root
+COPY --from=artex_panel /opt/bbot /bbot-payload/opt/bbot
+COPY --from=artex_panel /usr/local/bin/python3.12 /bbot-payload/usr/local/bin/python3.12
+COPY --from=artex_panel /usr/local/lib/python3.12 /bbot-payload/usr/local/lib/python3.12
+COPY --from=artex_panel /usr/local/lib/libpython3.12.so.1.0 /bbot-payload/usr/local/lib/libpython3.12.so.1.0
+
+FROM bbot_payload_${INCLUDE_BBOT} AS bbot_payload
+
+FROM worker_base
+ARG INCLUDE_BBOT=0
 
 USER root
 
-# Install standard DNS, TLS, and web-audit packages available in the base image's apt repos.
+# Copy static Go binaries, nuclei templates, and sqlmap from local artex panel image.
+COPY --from=artex_panel /usr/local/bin/nuclei /usr/local/bin/nuclei
+COPY --from=artex_panel /usr/local/bin/httpx /usr/local/bin/httpx
+COPY --from=artex_panel /usr/local/bin/katana /usr/local/bin/katana
+COPY --from=artex_panel /usr/local/bin/subfinder /usr/local/bin/subfinder
+COPY --from=artex_panel /usr/local/bin/dalfox /usr/local/bin/dalfox
+COPY --from=artex_panel /opt/nuclei-templates /opt/nuclei-templates
+COPY --from=artex_panel /opt/sqlmap /opt/sqlmap
+
+# Copy optional bbot payload (empty dir when INCLUDE_BBOT=0).
+COPY --from=bbot_payload /bbot-payload/ /
+
+# Ensure readable permissions for UID 10001 and wire sqlmap + optional bbot wrappers.
+RUN set -eux; \
+    chmod 0755 /usr/local/bin/nuclei /usr/local/bin/httpx /usr/local/bin/katana /usr/local/bin/subfinder /usr/local/bin/dalfox; \
+    chmod -R a+rX /opt/nuclei-templates /opt/sqlmap; \
+    printf '#!/bin/sh\nexec python3 /opt/sqlmap/sqlmap.py "$@"\n' > /usr/local/bin/sqlmap; \
+    chmod 0755 /usr/local/bin/sqlmap; \
+    if [ "${INCLUDE_BBOT}" = "1" ] && [ -d /opt/bbot ]; then \
+      chmod 0755 /usr/local/bin/python3.12; \
+      chmod -R a+rX /opt/bbot /usr/local/lib/python3.12; \
+      chmod 0644 /usr/local/lib/libpython3.12.so.1.0; \
+      ln -sf libpython3.12.so.1.0 /usr/local/lib/libpython3.12.so; \
+      ln -sf /usr/local/bin/python3.12 /opt/bbot/bin/python; \
+      ln -sf /opt/bbot/bin/bbot /usr/local/bin/bbot; \
+      ldconfig; \
+    fi
+
+# Install standard DNS, TLS, ripgrep, and web-audit packages from Debian bookworm apt repos.
 # Core packages fail loudly if missing; optional packages not present in the base repo are reported
-# instead of breaking the build (verify after build with `docker run --rm artex-worker-kali:0.7.2 ...`).
+# instead of breaking the build (verify after build with `artex-toolcheck`).
 RUN set -eux; \
     if ! command -v apt-get >/dev/null 2>&1; then \
       echo "ERROR: Base image does not use apt-get; inspect /etc/os-release and adapt package manager." >&2; \
@@ -30,7 +83,8 @@ RUN set -eux; \
       ca-certificates \
       openssl \
       jq \
-      whois; \
+      whois \
+      ripgrep; \
     for pkg in bind9-dnsutils dnsutils; do \
       if apt-cache show "$pkg" >/dev/null 2>&1; then \
         apt-get install -y --no-install-recommends "$pkg"; \
@@ -50,7 +104,7 @@ RUN set -eux; \
 
 # Optional pinned third-party CLI tools (opt-in, fail-closed without real SHA-256 hashes).
 # Never pipe remote scripts to sh. When enabling INSTALL_EXTRA_TOOLS=1, pass exact
-# release versions, URLs, and verified SHA-256 checksums for your TARGETARCH (amd64/arm64):
+# release URLs and verified SHA-256 checksums for your TARGETARCH (amd64/arm64):
 #   docker build --build-arg INSTALL_EXTRA_TOOLS=1 \
 #     --build-arg DNSX_URL=... --build-arg DNSX_SHA256=... \
 #     --build-arg GITLEAKS_URL=... --build-arg GITLEAKS_SHA256=... \
@@ -101,13 +155,13 @@ RUN set -eux; \
       install_checked testssl "$TESTSSL_URL" "$TESTSSL_SHA256" testssl.sh; \
     fi
 
-# Post-build & runtime smoke-check helper for verifying available worker binaries.
+# Post-build & runtime smoke-check helper for verifying available worker binaries and data dirs.
 RUN cat <<'EOF' > /usr/local/bin/artex-toolcheck
 #!/bin/sh
 set -u
 echo "=== ARTEX Worker Tool Check ==="
 echo "arch: $(uname -m) | uid: $(id -u)"
-for c in curl openssl jq whois dig host nmap httpx nuclei ffuf katana bbot \
+for c in curl openssl jq whois dig host nmap httpx nuclei ffuf katana subfinder bbot \
          sslscan testssl.sh testssl dnsx dnsrecon wafw00f whatweb gobuster \
          feroxbuster gau waybackurls arjun wpscan sqlmap dalfox gitleaks trufflehog rg python3; do
   if command -v "$c" >/dev/null 2>&1; then
@@ -116,11 +170,24 @@ for c in curl openssl jq whois dig host nmap httpx nuclei ffuf katana bbot \
     printf "  [MISSING] %-14s\n" "$c"
   fi
 done
+echo "=== Templates ==="
+if [ -d /opt/nuclei-templates ]; then
+  echo "  [OK] /opt/nuclei-templates"
+else
+  echo "  [MISSING] /opt/nuclei-templates"
+fi
 echo "=== Wordlist Directories ==="
-ls -1 /opt/wordlists /mnt/extra/wordlists 2>/dev/null || echo "  (none mounted)"
+found_wl=0
+for d in /opt/wordlists /mnt/extra/wordlists; do
+  if [ -d "$d" ]; then
+    echo "[$d]"
+    ls -1 "$d"
+    found_wl=1
+  fi
+done
+[ "$found_wl" -eq 1 ] || echo "  (none mounted)"
 EOF
 RUN chmod 0755 /usr/local/bin/artex-toolcheck
 
 # Restore unprivileged executor UID (matches ARTEX docs / .env.example uid 10001).
-# Confirm against `docker image inspect --format '{{.Config.User}}' ghcr.io/baarai/artex-worker:0.7.2`.
 USER 10001
