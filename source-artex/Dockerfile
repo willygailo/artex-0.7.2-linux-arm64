@@ -1,44 +1,83 @@
 # syntax=docker/dockerfile:1
 #
-# 运行镜像（不在镜像里编译）：只装常用工具，放入**预编译好的 Linux 单二进制**。
-# 二进制由 CI 的 binaries job 交叉编译（纯 Go、无 QEMU），按目标架构放在
-# 构建上下文的 dist/<TARGETARCH>/artex。这样多架构构建时 arm64 只需模拟 apt 层，
-# 不再模拟 Next/Go 编译，速度快得多。
+# ARTEX source-dev runtime image (multi-stage, tool-parity with artex-worker-kali:0.7.2).
+# Copies static Go recon binaries, nuclei templates, sqlmap, wordlists, and audited
+# origin-IP tool sources directly from local artex-worker-kali:0.7.2 (zero extra Go
+# downloads) and builds an isolated Python 3.12 /opt/origin-venv cleanly for this image.
 #
-# 本地手动构建镜像时，先自行准备二进制：
-#   cd web && npm run build:static && cd ..
-#   cp -r web/out server/webui/dist
-#   CGO_ENABLED=0 GOARCH=amd64 go build -tags embedui -o dist/amd64/artex ./cmd/artex
-#   docker build -t artex:local .
+# Build (from source-artex/):
+#   ARTEX_OUTPUT=dist/amd64/artex ./build.sh --target linux/amd64
+#   docker compose -f docker-compose.dev.yml up -d --build
+FROM artex-worker-kali:0.7.2 AS worker_tools
+
 FROM python:3.12-slim-bookworm
 ARG TARGETARCH
-# 常用工具：ripgrep / curl / vim，加一批 recon 常备件（按需增删）。
-# Node 从 NodeSource 装 20.x：bookworm 自带的 apt nodejs 是 18，Playwright 要求 >=20。
-RUN apt-get update && apt-get install -y --no-install-recommends \
+
+# Core CLI + DNS/TLS/web-audit packages from Debian bookworm.
+# Node 20.x via NodeSource for Playwright MCP/CLI compatibility.
+RUN set -eux; \
+    export DEBIAN_FRONTEND=noninteractive; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
       ca-certificates ripgrep curl wget vim git jq unzip \
-      dnsutils iputils-ping netcat-openbsd inetutils-telnet whois nmap \
-    && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
-    && apt-get install -y --no-install-recommends nodejs \
-    && rm -rf /var/lib/apt/lists/*
-# 预装 Playwright MCP 与 CLI（全局），运行时不再 npx 联网下载。
-# @playwright/mcp：browser MCP 直接 `npx @playwright/mcp`（已全局装好，无需 -y/@latest）。
-# @playwright/cli：提供 playwright-cli，装完顺带 --help 验证可执行。
-# 再装 playwright（提供浏览器管理），装完用 --with-deps 预置 chromium 及其系统依赖，
-# 这样容器内 MCP/CLI 首次启动即可用，不再联网下载浏览器。
-RUN npm install -g @playwright/mcp@latest @playwright/cli@latest playwright@latest \
-    && playwright-cli --help \
-    && playwright install --with-deps chromium \
-    && rm -rf /var/lib/apt/lists/*
+      dnsutils iputils-ping netcat-openbsd inetutils-telnet whois nmap openssl; \
+    for pkg in sslscan dnsrecon wafw00f whatweb gobuster arjun; do \
+      if apt-cache show "$pkg" >/dev/null 2>&1; then \
+        apt-get install -y --no-install-recommends "$pkg" || echo "WARN: skipped $pkg"; \
+      fi; \
+    done; \
+    curl -fsSL https://deb.nodesource.com/setup_20.x | bash -; \
+    apt-get install -y --no-install-recommends nodejs; \
+    rm -rf /var/lib/apt/lists/*
+
+# Optional local Playwright MCP/CLI + Chromium (default 0: reuse the existing
+# playwright-mcp HTTP sidecar on artex-docker_default at http://playwright-mcp:8931/mcp).
+ARG INSTALL_PLAYWRIGHT=0
+RUN if [ "${INSTALL_PLAYWRIGHT}" = "1" ]; then \
+      npm install -g @playwright/mcp@latest @playwright/cli@latest playwright@latest \
+      && playwright-cli --help \
+      && playwright install --with-deps chromium \
+      && rm -rf /var/lib/apt/lists/*; \
+    else \
+      echo "SKIP local Chromium/Playwright (use http://playwright-mcp:8931/mcp sidecar)"; \
+    fi
+
+# Copy static Go recon binaries, nuclei templates, sqlmap, wordlists, and audited
+# origin-IP repo sources from local artex-worker-kali:0.7.2.
+COPY --from=worker_tools /usr/local/bin/nuclei /usr/local/bin/nuclei
+COPY --from=worker_tools /usr/local/bin/httpx /usr/local/bin/httpx
+COPY --from=worker_tools /usr/local/bin/katana /usr/local/bin/katana
+COPY --from=worker_tools /usr/local/bin/subfinder /usr/local/bin/subfinder
+COPY --from=worker_tools /usr/local/bin/ffuf /usr/local/bin/ffuf
+COPY --from=worker_tools /usr/local/bin/dalfox /usr/local/bin/dalfox
+COPY --from=worker_tools /opt/nuclei-templates /opt/nuclei-templates
+COPY --from=worker_tools /opt/sqlmap /opt/sqlmap
+COPY --from=worker_tools /opt/wordlists /opt/wordlists
+COPY --from=worker_tools /opt/origin-tools /opt/origin-tools
+COPY --from=worker_tools /usr/local/bin/artex-toolcheck /usr/local/bin/artex-toolcheck
+
+# Build isolated Python 3.12 venv for origin-IP tools (avoids 3.11 -> 3.12 ABI mismatch).
+RUN set -eux; \
+    python3 -m venv /opt/origin-venv; \
+    /opt/origin-venv/bin/pip install --no-cache-dir \
+      requests dnspython colorama pyfiglet tqdm ipwhois prettytable beautifulsoup4 cryptography; \
+    printf '#!/bin/sh\nexec python3 /opt/sqlmap/sqlmap.py "$@"\n' > /usr/local/bin/sqlmap; \
+    printf '#!/bin/sh\nexec /opt/origin-venv/bin/python /opt/origin-tools/zano-cfleak/zanocfleak.py "$@"\n' > /usr/local/bin/zano-cfleak; \
+    printf '#!/bin/sh\nexec /opt/origin-venv/bin/python /opt/origin-tools/cloudrip/cloudrip.py "$@"\n' > /usr/local/bin/cloudrip; \
+    printf '#!/bin/sh\nexec /opt/origin-venv/bin/python /opt/origin-tools/cloakquest3r/cloakquest3r.py "$@"\n' > /usr/local/bin/cloakquest3r; \
+    printf '#!/bin/sh\nexec /opt/origin-venv/bin/python /opt/origin-tools/origin-ip-bypass/main.py "$@"\n' > /usr/local/bin/origin-ip-bypass; \
+    chmod 0755 /usr/local/bin/nuclei /usr/local/bin/httpx /usr/local/bin/katana \
+      /usr/local/bin/subfinder /usr/local/bin/ffuf /usr/local/bin/dalfox \
+      /usr/local/bin/sqlmap /usr/local/bin/zano-cfleak /usr/local/bin/cloudrip \
+      /usr/local/bin/cloakquest3r /usr/local/bin/origin-ip-bypass /usr/local/bin/artex-toolcheck; \
+    chmod -R a+rX /opt/nuclei-templates /opt/sqlmap /opt/wordlists /opt/origin-tools /opt/origin-venv
+
 WORKDIR /app
-# 预编译好的对应架构二进制（dist/amd64/artex 或 dist/arm64/artex）
 COPY dist/${TARGETARCH}/artex /app/artex
-# 守护启动脚本：进程退出后按退出码决定是否重新拉起，页面一键更新靠它完成换装。
-# 它同时负责把 SIGTERM 转发给 artex —— docker stop 只把信号发给 PID 1，
-# 不转发的话 artex 收不到、做不了优雅关闭，10 秒后被 SIGKILL 硬杀。
 COPY start.sh /app/start.sh
 RUN chmod +x /app/artex /app/start.sh
 COPY skills/ /app/skills/
-# data/（SQLite + jwt.key）持久化点
+
 VOLUME ["/app/data"]
 EXPOSE 8787 8788
 ENTRYPOINT ["/app/start.sh"]

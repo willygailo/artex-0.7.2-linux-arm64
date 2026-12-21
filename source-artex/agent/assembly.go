@@ -61,8 +61,9 @@ func AugmentTools(ctx context.Context, agentKey string, base []actool.CoreTool) 
 		out = ToolResolve(ctx, agentKey, out)
 	}
 	out, def.FindingGuidance = findingWorkflowTools(agentKey, out)
+	tracker := newFailLoopTracker(failLoopRepeat())
 	for i, t := range out {
-		out[i] = guardPanic(t)
+		out[i] = guardPanic(wrapHardened(t, tracker))
 	}
 	return out, def, cleanup
 }
