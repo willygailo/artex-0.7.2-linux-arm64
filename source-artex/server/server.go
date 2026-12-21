@@ -140,8 +140,16 @@ type triggeredRun struct {
 	mergeable bool   // true for finding/goal event triggers (merge by taskID)
 }
 
+func resolveJWTKeyDir(defaultDir string) string {
+	if v := strings.TrimSpace(os.Getenv("ARTEX_JWT_KEY_DIR")); v != "" {
+		_ = os.MkdirAll(v, 0o700)
+		return v
+	}
+	return defaultDir
+}
+
 func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDir string) *Server {
-	key, err := loadOrCreateJWTKey(keyDir, dataDir)
+	key, err := loadOrCreateJWTKey(resolveJWTKeyDir(keyDir), dataDir)
 	if err != nil {
 		log.Fatalf("[auth] JWT key: %v", err)
 	}

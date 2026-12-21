@@ -106,3 +106,67 @@ func TestHardenedTool_FailLoopGuard(t *testing.T) {
 		t.Fatalf("expected streak reset after success, got: %q", rAfter.Flatten())
 	}
 }
+
+func TestHardenedTool_AntiPollGuard(t *testing.T) {
+	t.Setenv("ARTEX_UNTRUSTED_BOUNDARY", "0")
+	t.Setenv("ARTEX_ANTIPOLL_REPEAT", "3")
+
+	s := &stubTool{name: "Bash", res: actool.Text("status: pending")}
+	tool := wrapHardened(s, newFailLoopTracker(3))
+	in := json.RawMessage(`{"command":"check-status"}`)
+
+	for i := 1; i <= 2; i++ {
+		res, err := tool.Call(context.Background(), in, nil)
+		if err != nil {
+			t.Fatalf("call %d err: %v", i, err)
+		}
+		if strings.Contains(res.Flatten(), "[ARTEX ANTI-POLL GUARD]") {
+			t.Fatalf("call %d triggered anti-poll guard too early", i)
+		}
+	}
+
+	res, err := tool.Call(context.Background(), in, nil)
+	if err != nil {
+		t.Fatalf("call 3 err: %v", err)
+	}
+	if !strings.Contains(res.Flatten(), "[ARTEX ANTI-POLL GUARD]") {
+		t.Fatalf("expected anti-poll guard hint on 3rd identical poll, got: %q", res.Flatten())
+	}
+
+	// Changed response resets the poll streak.
+	s.res = actool.Text("status: done")
+	rChanged, _ := tool.Call(context.Background(), in, nil)
+	if strings.Contains(rChanged.Flatten(), "[ARTEX ANTI-POLL GUARD]") {
+		t.Fatalf("expected poll streak reset on changed result, got: %q", rChanged.Flatten())
+	}
+
+	// Explicit 0 disables anti-poll guard.
+	t.Setenv("ARTEX_ANTIPOLL_REPEAT", "0")
+	disabled := wrapHardened(&stubTool{name: "Bash", res: actool.Text("same")}, newFailLoopTracker(3))
+	for i := 0; i < 4; i++ {
+		r, _ := disabled.Call(context.Background(), in, nil)
+		if strings.Contains(r.Flatten(), "[ARTEX ANTI-POLL GUARD]") {
+			t.Fatalf("expected anti-poll guard disabled when ARTEX_ANTIPOLL_REPEAT=0")
+		}
+	}
+
+	// Internal DB/graph tool is skipped by default to avoid false positives.
+	t.Setenv("ARTEX_ANTIPOLL_REPEAT", "2")
+	t.Setenv("ARTEX_ANTIPOLL_EXTRA_TOOLS", "")
+	internal := wrapHardened(&stubTool{name: "record_fact", res: actool.Text(`{"ok":true}`)}, newFailLoopTracker(3))
+	for i := 0; i < 3; i++ {
+		r, _ := internal.Call(context.Background(), in, nil)
+		if strings.Contains(r.Flatten(), "[ARTEX ANTI-POLL GUARD]") {
+			t.Fatalf("internal tool record_fact should not trigger anti-poll guard by default")
+		}
+	}
+
+	// ARTEX_ANTIPOLL_EXTRA_TOOLS opts a custom tool prefix into anti-poll tracking.
+	t.Setenv("ARTEX_ANTIPOLL_EXTRA_TOOLS", "custom_*")
+	custom := wrapHardened(&stubTool{name: "custom_status", res: actool.Text("waiting")}, newFailLoopTracker(3))
+	_, _ = custom.Call(context.Background(), in, nil)
+	rc, _ := custom.Call(context.Background(), in, nil)
+	if !strings.Contains(rc.Flatten(), "[ARTEX ANTI-POLL GUARD]") {
+		t.Fatalf("expected extra tool pattern custom_* to trigger anti-poll guard, got: %q", rc.Flatten())
+	}
+}

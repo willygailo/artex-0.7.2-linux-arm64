@@ -1,6 +1,72 @@
-# ARTEX Docker Run Guide
+# ARTEX Unified Docker Run Guide
 
-Run Compose commands below from the `artex-docker/` directory:
+Run all unified Compose commands directly from the repository root:
+
+```bash
+cd /home/willygailo/artex-0.7.2-linux-arm64
+```
+
+## Unified Single Build (Non-Root UID 10001, Persistent `jwt.key`, Zero GHCR ARTEX Dependency)
+
+The root [`docker-compose.yml`](docker-compose.yml) builds [`source-artex/`](source-artex/) (`0.3.15-unified`: Go backend + embedded Next.js UI + hardening guards + LLM timeouts + `ARTEX_PG_*` DSN assembly + `ARTEX_JWT_KEY_DIR`), bundles all **23 skills** from [`skills/`](skills/), [`wordlists/`](wordlists/), **27+ Linux Go recon binaries**, `nuclei-templates`, `sqlmap`, and Debian web/TLS/DNS packages into **one non-root (`10001:10001`) image** (`artex-unified:0.3.15-unified`).
+
+```bash
+# 1. Configure unified .env (keep mode 600; COMPOSE_PROFILES= starts core immediately)
+cp .env.example .env && chmod 600 .env
+
+# 2. Prepare local staging (binary + local recon tools/templates/sqlmap)
+./scripts/stage-tools.sh              # add --with-frontend after Next.js edits
+
+# 3. Ensure writable bind dirs for UID 10001, then build & start
+mkdir -p data/artex data/keys
+docker compose build artex
+docker compose up -d
+
+# 4. Check status, health, and installed tools
+docker compose ps
+docker compose run --rm --entrypoint artex-toolcheck artex
+```
+
+*(For clean CI / online builds from source without `.docker-staging/`, use `source-artex/Dockerfile.from-source`.)*
+
+### Profiles & Build Toggles (`.env`)
+
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `COMPOSE_PROFILES` | *(empty)* | Set `browser`, `scopesentry`, or `scan` (or pass `--profile ...`) |
+| `INSTALL_ORIGIN_IP_TOOLS` | `0` | Set `1` to clone/build 4 audited origin-IP repos when network is fast |
+| `INCLUDE_BBOT` | `0` | Set `1` to install `bbot` in isolated `/opt/bbot` venv |
+| `ARTEX_UNTRUSTED_BOUNDARY` | `1` | Nonce-based prompt-injection framing for external tool outputs |
+| `ARTEX_FAILLOOP_REPEAT` | `3` | Identical-error threshold before injecting loop-guard pivot hint |
+| `ARTEX_ANTIPOLL_REPEAT` | `3` | Identical-poll threshold before injecting anti-poll hint (`0` disables) |
+| `ARTEX_ANTIPOLL_EXTRA_TOOLS` | *(empty)* | Comma-separated extra tool names/prefixes (`foo_*`) for anti-poll |
+| `ARTEX_LLM_RESPONSE_HEADER_TIMEOUT` | `5m` | Max wait for LLM HTTP response headers |
+| `ARTEX_LLM_STREAM_IDLE_TIMEOUT` | `3m` | Max idle gap between SSE chunks before aborting stalled stream |
+
+### Unified URLs & Persistent Data
+
+- **ARTEX Web UI:** http://127.0.0.1:8787
+- **Recording MITM Proxy:** `http://127.0.0.1:8788`
+- **Playwright MCP (internal only):** `http://playwright-mcp:8931/mcp`
+- **ScopeSentry Web UI:** http://127.0.0.1:8082
+- **ScopeSentry MCP (internal only):** `http://scope-sentry:8082/mcp`
+- **Persistent data:** `./data/artex/`, `./data/keys/` (`jwt.key`), `./data/scopesentry/`, and Docker volume `artex_pgdata`
+
+### Unified Logs & Lifecycle
+
+```bash
+docker compose logs -f artex
+docker compose logs -f playwright-mcp
+docker compose logs -f scope-sentry
+docker compose down          # stop unified stack (keeps data & volumes)
+docker compose up -d --build # rebuild & restart after source changes
+```
+
+---
+
+## Legacy Prebuilt Stack Reference (`artex-docker/`)
+
+Run legacy Compose commands below from the `artex-docker/` directory:
 
 ```bash
 cd /home/willygailo/artex-0.7.2-linux-arm64/artex-docker

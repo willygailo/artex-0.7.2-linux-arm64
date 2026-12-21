@@ -14,7 +14,7 @@ warn() { printf '\033[1;33m[WARN]\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31m[FAIL]\033[0m %s\n' "$*" >&2; errors=$((errors + 1)); }
 
 echo "=== 1. Shell script syntax (bash -n / sh -n) ==="
-for s in update.sh wordlists/fetch-seclists.sh scripts/validate.sh; do
+for s in update.sh wordlists/fetch-seclists.sh scripts/validate.sh scripts/stage-tools.sh; do
   if bash -n "$s"; then
     pass "bash -n $s"
   else
@@ -124,8 +124,22 @@ else
 fi
 
 echo
-echo "=== 5. Layered Docker Compose validation ==="
+echo "=== 5. Docker Compose validation ==="
 if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+  if [[ -f docker-compose.yml ]]; then
+    if (
+      export POSTGRES_PASSWORD=validate-placeholder
+      export MONGO_INITDB_ROOT_USERNAME=validate
+      export MONGO_INITDB_ROOT_PASSWORD=validate-placeholder
+      export REDIS_PASSWORD=validate-placeholder
+      docker compose -f docker-compose.yml --profile browser --profile scopesentry --profile scan config --quiet
+    ); then
+      pass "Unified root docker-compose.yml valid (all profiles)"
+    else
+      fail "Unified root docker-compose.yml failed"
+    fi
+  fi
+
   if (
     export POSTGRES_PASSWORD=validate-placeholder
     export ARTEX_RUNNER_TOKEN=validate-placeholder-token-0123456789abcdef
@@ -142,9 +156,9 @@ if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; 
       -f docker-compose.worker-tools.yml \
       config --quiet
   ); then
-    pass "ARTEX layered Compose configs valid"
+    pass "ARTEX legacy layered Compose configs valid"
   else
-    fail "ARTEX layered Compose configs failed"
+    fail "ARTEX legacy layered Compose configs failed"
   fi
 
   if (

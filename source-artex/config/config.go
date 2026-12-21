@@ -128,7 +128,8 @@ func SkillDir() string {
 
 // PostgresDSN resolves the connection string with precedence:
 //
-//	env ARTEX_PG_DSN  >  config file (database.dsn, or assembled from fields)
+//	env ARTEX_PG_DSN  >  env ARTEX_PG_HOST/PORT/USER/PASSWORD/DBNAME/SSLMODE
+//	                  >  config file (database.dsn, or assembled from fields)
 //
 // There is NO built-in fallback: when neither source supplies a database config,
 // it returns an error naming the config path it inspected, so startup fails loudly
@@ -138,6 +139,9 @@ func PostgresDSN() (dsn, source string, err error) {
 	if v := strings.TrimSpace(os.Getenv("ARTEX_PG_DSN")); v != "" {
 		return v, "环境变量 ARTEX_PG_DSN", nil
 	}
+	if db, ok := databaseFromEnvParts(); ok {
+		return db.buildDSN(), "环境变量 ARTEX_PG_*", nil
+	}
 	db := Load().Database
 	if d := strings.TrimSpace(db.DSN); d != "" {
 		return d, "配置文件 " + Path() + " (database.dsn)", nil
@@ -145,7 +149,30 @@ func PostgresDSN() (dsn, source string, err error) {
 	if db.Host != "" || db.DBName != "" || db.User != "" {
 		return db.buildDSN(), "配置文件 " + Path() + " (database 字段)", nil
 	}
-	return "", "", fmt.Errorf("未找到数据库配置：环境变量 ARTEX_PG_DSN 未设置，且配置文件 %s 未提供 database（dsn 或 host/user/dbname）。请创建该配置文件或设置环境变量后重试", Path())
+	return "", "", fmt.Errorf("未找到数据库配置：环境变量 ARTEX_PG_DSN / ARTEX_PG_* 未设置，且配置文件 %s 未提供 database（dsn 或 host/user/dbname）。请创建该配置文件或设置环境变量后重试", Path())
+}
+
+func databaseFromEnvParts() (Database, bool) {
+	host := strings.TrimSpace(os.Getenv("ARTEX_PG_HOST"))
+	user := strings.TrimSpace(os.Getenv("ARTEX_PG_USER"))
+	dbname := strings.TrimSpace(os.Getenv("ARTEX_PG_DBNAME"))
+	if host == "" && user == "" && dbname == "" {
+		return Database{}, false
+	}
+	port := 0
+	if p := strings.TrimSpace(os.Getenv("ARTEX_PG_PORT")); p != "" {
+		if n, err := strconv.Atoi(p); err == nil && n > 0 {
+			port = n
+		}
+	}
+	return Database{
+		Host:     host,
+		Port:     port,
+		User:     user,
+		Password: os.Getenv("ARTEX_PG_PASSWORD"),
+		DBName:   dbname,
+		SSLMode:  strings.TrimSpace(os.Getenv("ARTEX_PG_SSLMODE")),
+	}, true
 }
 
 func (d Database) buildDSN() string {

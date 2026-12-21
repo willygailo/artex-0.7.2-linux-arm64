@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -33,6 +34,23 @@ func failLoopRepeat() int {
 	v := strings.TrimSpace(os.Getenv("ARTEX_FAILLOOP_REPEAT"))
 	if v == "" {
 		return 3
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 2 || n > 100 {
+		return 3
+	}
+	return n
+}
+
+// antiPollRepeat returns the repeated identical successful call threshold
+// before injecting a pivot hint (default 3, clamped to 2..100; 0 disables).
+func antiPollRepeat() int {
+	v := strings.TrimSpace(os.Getenv("ARTEX_ANTIPOLL_REPEAT"))
+	if v == "" {
+		return 3
+	}
+	if v == "0" || strings.EqualFold(v, "off") || strings.EqualFold(v, "false") {
+		return 0
 	}
 	n, err := strconv.Atoi(v)
 	if err != nil || n < 2 || n > 100 {
@@ -90,12 +108,16 @@ func pivotHintForError(toolName, lowerText string, count int) string {
 	return fmt.Sprintf("\n\n[ARTEX LOOP GUARD] Tool %q failed with the same error %d times in a row. %s", toolName, count, advice)
 }
 
-// failLoopTracker tracks consecutive identical error signatures per agent tool set.
+// failLoopTracker tracks consecutive identical error signatures and repeated
+// identical successful polls per agent tool set.
 type failLoopTracker struct {
-	mu       sync.Mutex
-	repeatAt int
-	lastSig  map[string]string
-	streak   map[string]int
+	mu           sync.Mutex
+	repeatAt     int
+	pollRepeatAt int
+	lastSig      map[string]string
+	streak       map[string]int
+	lastPollSig  map[string]string
+	pollStreak   map[string]int
 }
 
 func newFailLoopTracker(repeatAt int) *failLoopTracker {
@@ -103,26 +125,76 @@ func newFailLoopTracker(repeatAt int) *failLoopTracker {
 		repeatAt = 3
 	}
 	return &failLoopTracker{
-		repeatAt: repeatAt,
-		lastSig:  make(map[string]string),
-		streak:   make(map[string]int),
+		repeatAt:     repeatAt,
+		pollRepeatAt: antiPollRepeat(),
+		lastSig:      make(map[string]string),
+		streak:       make(map[string]int),
+		lastPollSig:  make(map[string]string),
+		pollStreak:   make(map[string]int),
 	}
 }
 
-func (f *failLoopTracker) observe(toolName string, res actool.Result) string {
+func isAntiPollTool(name string) bool {
+	if isUntrustedOutputTool(name) {
+		return true
+	}
+	extra := strings.TrimSpace(os.Getenv("ARTEX_ANTIPOLL_EXTRA_TOOLS"))
+	if extra == "" {
+		return false
+	}
+	for _, entry := range strings.Split(extra, ",") {
+		p := strings.TrimSpace(entry)
+		if p == "" {
+			continue
+		}
+		if strings.HasSuffix(p, "*") {
+			if strings.HasPrefix(name, strings.TrimSuffix(p, "*")) {
+				return true
+			}
+		} else if name == p {
+			return true
+		}
+	}
+	return false
+}
+
+func pollSignature(in json.RawMessage, flat string) string {
+	h := sha256.Sum256([]byte(strings.TrimSpace(string(in)) + "\x00" + strings.TrimSpace(flat)))
+	return hex.EncodeToString(h[:8])
+}
+
+func (f *failLoopTracker) observe(toolName string, in json.RawMessage, res actool.Result) string {
 	if f == nil {
 		return ""
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
+	flat := res.Flatten()
 	if !res.IsError {
 		delete(f.lastSig, toolName)
 		delete(f.streak, toolName)
+		if f.pollRepeatAt <= 0 || !isAntiPollTool(toolName) {
+			return ""
+		}
+		psig := pollSignature(in, flat)
+		if f.lastPollSig[toolName] == psig {
+			f.pollStreak[toolName]++
+		} else {
+			f.lastPollSig[toolName] = psig
+			f.pollStreak[toolName] = 1
+		}
+		if f.pollStreak[toolName] >= f.pollRepeatAt {
+			return fmt.Sprintf(
+				"\n\n[ARTEX ANTI-POLL GUARD] Tool %q returned the same result for identical input %d times in a row. Stop polling unchanged state and advance to the next step or record your conclusion.",
+				toolName, f.pollStreak[toolName],
+			)
+		}
 		return ""
 	}
 
-	flat := res.Flatten()
+	delete(f.lastPollSig, toolName)
+	delete(f.pollStreak, toolName)
 	sig := normalizeErrSig(flat)
 	if sig == "" {
 		return ""
@@ -166,7 +238,7 @@ func (h *hardenedTool) Call(ctx context.Context, in json.RawMessage, tc *actool.
 		res.Content = blocks
 	}
 
-	if hint := h.tracker.observe(name, res); hint != "" {
+	if hint := h.tracker.observe(name, in, res); hint != "" {
 		res.Content = append(res.Content, llm.TextBlock(hint))
 	}
 	return res, nil

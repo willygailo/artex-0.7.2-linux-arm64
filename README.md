@@ -44,6 +44,17 @@ justify it, and every autonomous action passes through scope rules, approval gat
 
 ---
 
+> **Recommended: Unified Single-Build Stack (`0.3.15-unified`)** — Self-contained Docker build
+> from [`source-artex/`](source-artex/) with embedded Next.js UI, non-root `UID 10001`, persistent
+> `jwt.key` (`./data/keys`), Go hardening guards (`ARTEX_UNTRUSTED_BOUNDARY`,
+> `ARTEX_FAILLOOP_REPEAT`, `ARTEX_ANTIPOLL_REPEAT`), LLM stall timeouts, 27+ recon binaries,
+> `nuclei-templates`, `sqlmap`, `wordlists/`, and all **23 skills** — zero `ghcr.io/baarai/*`
+> dependency. See [Docker-Run.md](Docker-Run.md) (`./scripts/stage-tools.sh && docker compose build artex && docker compose up -d`).
+>
+> *(Legacy prebuilt GHCR instructions below remain available under `artex-docker/` and `W-Instalition.md`.)*
+
+---
+
 > **Installing this Docker bundle for the first time?** Follow [W-Instalition.md](W-Instalition.md)
 > for the complete step-by-step setup (**ARTEX `0.7.2`** + **Playwright `browser` HTTP MCP** +
 > **ScopeSentry `v1.9.4`**). For daily start/stop/reboot commands see

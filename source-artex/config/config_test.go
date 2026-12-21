@@ -40,3 +40,33 @@ func TestPostgresDSNPrecedence(t *testing.T) {
 		t.Fatalf("file dsn verbatim, got %q err %v", got, err)
 	}
 }
+
+func TestPostgresDSNFromEnvParts(t *testing.T) {
+	t.Setenv("ARTEX_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
+	t.Setenv("ARTEX_PG_DSN", "")
+	t.Setenv("ARTEX_PG_HOST", "postgres")
+	t.Setenv("ARTEX_PG_PORT", "5432")
+	t.Setenv("ARTEX_PG_USER", "artex")
+	t.Setenv("ARTEX_PG_PASSWORD", "p@ss/w:o?rd%")
+	t.Setenv("ARTEX_PG_DBNAME", "artex_db")
+	t.Setenv("ARTEX_PG_SSLMODE", "disable")
+
+	got, src, err := PostgresDSN()
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	want := "postgres://artex:p%40ss%2Fw%3Ao%3Frd%25@postgres:5432/artex_db?sslmode=disable"
+	if got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+	if src == "" {
+		t.Fatalf("expected non-empty source description")
+	}
+
+	// ARTEX_PG_DSN still takes precedence over ARTEX_PG_*.
+	t.Setenv("ARTEX_PG_DSN", "postgres://override/db")
+	got, _, err = PostgresDSN()
+	if err != nil || got != "postgres://override/db" {
+		t.Fatalf("expected ARTEX_PG_DSN override, got %q err %v", got, err)
+	}
+}

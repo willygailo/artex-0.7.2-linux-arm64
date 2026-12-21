@@ -1,4 +1,4 @@
-name: Validate ARTEX Docker Distribution
+name: Validate ARTEX Unified Repository
 
 on:
   push:
@@ -18,3 +18,19 @@ jobs:
 
       - name: Run scripts/validate.sh
         run: bash ./scripts/validate.sh
+
+  go-unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: source-artex/go.mod
+          cache-dependency-path: source-artex/go.sum
+
+      - name: Run source-artex unit tests (non-DB packages)
+        working-directory: source-artex
+        run: go test ./config ./agent ./guard ./intercept ./llmpool ./llmrec ./mcphttp ./notify ./report ./selfupdate ./sidequestion ./traffic ./cmd/...

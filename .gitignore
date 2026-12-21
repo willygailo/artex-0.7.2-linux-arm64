@@ -51,3 +51,6 @@ source-artex/server/webui/dist/
 source-artex/web/node_modules/
 source-artex/web/.next/
 source-artex/web/out/
+
+# Local offline Docker build staging directory (binaries, templates, sqlmap)
+.docker-staging/

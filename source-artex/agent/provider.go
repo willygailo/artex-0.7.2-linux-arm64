@@ -18,6 +18,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Autumn-27/artex/llmrec"
@@ -333,6 +334,9 @@ type quotaAwareTransport struct {
 	// carries; its value is the session id read from the request context. Empty
 	// disables it. See Config.SessionHeaderKey.
 	sessionHeaderKey string
+	// streamIdleTimeout aborts a response body read when no bytes arrive within
+	// the duration (0 = disabled). Set via ARTEX_LLM_STREAM_IDLE_TIMEOUT.
+	streamIdleTimeout time.Duration
 }
 
 func (t quotaAwareTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -360,6 +364,9 @@ func (t quotaAwareTransport) RoundTrip(req *http.Request) (*http.Response, error
 	// 429 branch below reads through this wrapper, so its body lands in the
 	// capture before being replaced.
 	resp.Body = capt.TeeResponse(resp.StatusCode, resp.Body)
+	if t.streamIdleTimeout > 0 {
+		resp.Body = newIdleTimeoutReadCloser(resp.Body, t.streamIdleTimeout)
+	}
 
 	if resp.StatusCode != http.StatusTooManyRequests {
 		return resp, nil
@@ -397,8 +404,72 @@ func requestBodySnapshot(req *http.Request) string {
 	return string(b)
 }
 
+func parseEnvDuration(name string) time.Duration {
+	v := strings.TrimSpace(os.Getenv(name))
+	if v == "" || v == "0" || strings.EqualFold(v, "off") {
+		return 0
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		log.Printf("[llm] ignoring invalid duration %s=%q", name, v)
+		return 0
+	}
+	return d
+}
+
+type idleTimeoutReadCloser struct {
+	rc      io.ReadCloser
+	timeout time.Duration
+	mu      sync.Mutex
+	timer   *time.Timer
+	timedOut bool
+	closed  bool
+}
+
+func newIdleTimeoutReadCloser(rc io.ReadCloser, timeout time.Duration) io.ReadCloser {
+	r := &idleTimeoutReadCloser{rc: rc, timeout: timeout}
+	r.timer = time.AfterFunc(timeout, func() {
+		r.mu.Lock()
+		if r.closed {
+			r.mu.Unlock()
+			return
+		}
+		r.timedOut = true
+		r.mu.Unlock()
+		_ = r.rc.Close()
+	})
+	return r
+}
+
+func (r *idleTimeoutReadCloser) Read(p []byte) (int, error) {
+	n, err := r.rc.Read(p)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.timedOut {
+		return n, fmt.Errorf("llm stream idle timeout after %s", r.timeout)
+	}
+	if !r.closed && n > 0 {
+		r.timer.Reset(r.timeout)
+	}
+	return n, err
+}
+
+func (r *idleTimeoutReadCloser) Close() error {
+	r.mu.Lock()
+	r.closed = true
+	if r.timer != nil {
+		r.timer.Stop()
+	}
+	r.mu.Unlock()
+	return r.rc.Close()
+}
+
 func quotaAwareHTTPClient(proxy, sessionHeaderKey string) (*http.Client, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if d := parseEnvDuration("ARTEX_LLM_RESPONSE_HEADER_TIMEOUT"); d > 0 {
+		transport.ResponseHeaderTimeout = d
+	}
+	streamIdle := parseEnvDuration("ARTEX_LLM_STREAM_IDLE_TIMEOUT")
 	proxy = strings.TrimSpace(proxy)
 	if proxy == "" {
 		transport.Proxy = nil // 留空=直连,不回退 HTTP_PROXY/HTTPS_PROXY 环境变量
@@ -416,7 +487,11 @@ func quotaAwareHTTPClient(proxy, sessionHeaderKey string) (*http.Client, error) 
 		}
 		transport.Proxy = http.ProxyURL(proxyURL)
 	}
-	return &http.Client{Transport: quotaAwareTransport{base: transport, sessionHeaderKey: strings.TrimSpace(sessionHeaderKey)}}, nil
+	return &http.Client{Transport: quotaAwareTransport{
+		base:              transport,
+		sessionHeaderKey:  strings.TrimSpace(sessionHeaderKey),
+		streamIdleTimeout: streamIdle,
+	}}, nil
 }
 
 // logTestConnection prints the raw HTTP status code(s) and response body of a

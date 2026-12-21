@@ -1,0 +1,77 @@
+# syntax=docker/dockerfile:1
+#
+# Full online/CI multi-stage ARTEX build from source (no .docker-staging/ needed).
+# Recommended for CI runners or hosts with fast internet. For fast local offline
+# builds, use source-artex/Dockerfile together with ./scripts/stage-tools.sh.
+
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS web-builder
+WORKDIR /src/web
+COPY source-artex/web/package.json source-artex/web/package-lock.json ./
+RUN npm ci
+COPY source-artex/web/ ./
+RUN NEXT_EXPORT=1 npm run build
+
+FROM --platform=$BUILDPLATFORM golang:1.26.3-bookworm AS go-builder
+ARG TARGETOS=linux
+ARG TARGETARCH
+ARG ARTEX_VERSION=0.3.15-unified
+WORKDIR /src
+COPY source-artex/go.mod source-artex/go.sum ./
+RUN go mod download
+COPY source-artex/ ./
+COPY --from=web-builder /src/web/out/ ./server/webui/dist/
+RUN CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" \
+    go build -tags embedui -trimpath \
+      -ldflags "-s -w -buildid= -X main.version=${ARTEX_VERSION}" \
+      -o /out/artex ./cmd/artex
+
+FROM --platform=$BUILDPLATFORM golang:1.26.3-bookworm AS tools-builder
+ARG TARGETOS=linux
+ARG TARGETARCH
+ENV CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" GOBIN=/tools/bin
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /tools/bin /tools/opt \
+    && go install -ldflags "-s -w" github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest \
+    && go install -ldflags "-s -w" github.com/projectdiscovery/httpx/cmd/httpx@latest \
+    && go install -ldflags "-s -w" github.com/projectdiscovery/dnsx/cmd/dnsx@latest \
+    && go install -ldflags "-s -w" github.com/projectdiscovery/katana/cmd/katana@latest \
+    && go install -ldflags "-s -w" github.com/ffuf/ffuf/v2@latest \
+    && go install -ldflags "-s -w" github.com/hahwul/dalfox/v2@latest \
+    && go install -ldflags "-s -w" github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest \
+    && for b in subfinder httpx dnsx katana ffuf dalfox nuclei; do \
+         [ -f "/tools/bin/${b}" ] || mv "/go/bin/${TARGETOS}_${TARGETARCH}/${b}" "/tools/bin/${b}"; \
+       done \
+    && git clone --depth 1 https://github.com/projectdiscovery/nuclei-templates.git /tools/opt/nuclei-templates \
+    && rm -rf /tools/opt/nuclei-templates/.git \
+    && git clone --depth 1 https://github.com/sqlmapproject/sqlmap.git /tools/opt/sqlmap \
+    && rm -rf /tools/opt/sqlmap/.git
+
+FROM python:3.12-slim-bookworm
+RUN export DEBIAN_FRONTEND=noninteractive && apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates ripgrep curl wget jq unzip dnsutils iputils-ping netcat-openbsd whois nmap openssl \
+    && for pkg in sslscan dnsrecon wafw00f whatweb gobuster arjun; do \
+         apt-cache show "$pkg" >/dev/null 2>&1 && apt-get install -y --no-install-recommends "$pkg" || true; \
+       done \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=tools-builder /tools/bin/ /usr/local/bin/
+COPY --from=tools-builder /tools/opt/ /opt/
+RUN chmod 0755 /usr/local/bin/* && chmod -R a+rX /opt/nuclei-templates /opt/sqlmap \
+    && printf '#!/bin/sh\nexec python3 /opt/sqlmap/sqlmap.py "$@"\n' > /usr/local/bin/sqlmap \
+    && chmod 0755 /usr/local/bin/sqlmap \
+    && groupadd --gid 10001 artex \
+    && useradd --uid 10001 --gid 10001 --home-dir /home/artex --create-home --shell /bin/sh artex \
+    && mkdir -p /app/data /app/keys && chown -R 10001:10001 /app /home/artex
+
+WORKDIR /app
+COPY --from=go-builder --chown=10001:10001 /out/artex /app/artex
+COPY --chown=10001:10001 source-artex/start.sh /app/start.sh
+COPY --chown=10001:10001 skills/ /app/skills/
+COPY --chown=10001:10001 wordlists/ /opt/wordlists/
+RUN chmod +x /app/artex /app/start.sh && chmod -R a+rX /app/skills /opt/wordlists
+
+ENV HOME=/home/artex ARTEX_JWT_KEY_DIR=/app/keys
+USER 10001:10001
+VOLUME ["/app/data", "/app/keys"]
+EXPOSE 8787 8788
+ENTRYPOINT ["/app/start.sh"]
+CMD ["-addr", ":8787", "-proxy", ":8788"]

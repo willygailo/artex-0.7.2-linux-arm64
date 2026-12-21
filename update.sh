@@ -120,27 +120,45 @@ cmd_backup() {
   pg_db="$(read_env_value "$ARTEX_DIR/.env" "POSTGRES_DB")"
   pg_db="${pg_db:-artex}"
 
-  pg_cid="$(artex_dc ps -q postgres 2>/dev/null || true)"
+  pg_cid="$(docker ps -q -f name='^artex-postgres$' 2>/dev/null || true)"
   if [[ -n "$pg_cid" ]]; then
-    log "Backing up ARTEX PostgreSQL database ($pg_db)..."
-    artex_dc exec -T postgres pg_dump -U "$pg_user" -d "$pg_db" \
-      | gzip -9 > "$dest/artex-db.sql.gz"
-    chmod 600 "$dest/artex-db.sql.gz"
-    verify_archive "$dest/artex-db.sql.gz"
-    ok "Verified artex-db.sql.gz"
+    pg_user="$(read_env_value "$ROOT_DIR/.env" "POSTGRES_USER")"
+    pg_user="${pg_user:-artex}"
+    pg_db="$(read_env_value "$ROOT_DIR/.env" "POSTGRES_DB")"
+    pg_db="${pg_db:-artex}"
+    log "Backing up unified ARTEX PostgreSQL database ($pg_db)..."
+    docker exec "$pg_cid" pg_dump -U "$pg_user" -d "$pg_db" \
+      | gzip -9 > "$dest/artex-unified-db.sql.gz"
+    chmod 600 "$dest/artex-unified-db.sql.gz"
+    verify_archive "$dest/artex-unified-db.sql.gz"
+    ok "Verified artex-unified-db.sql.gz"
   else
-    warn "ARTEX Postgres container is not running; skipping DB dump."
+    pg_cid="$(artex_dc ps -q postgres 2>/dev/null || true)"
+    if [[ -n "$pg_cid" ]]; then
+      log "Backing up legacy ARTEX PostgreSQL database ($pg_db)..."
+      artex_dc exec -T postgres pg_dump -U "$pg_user" -d "$pg_db" \
+        | gzip -9 > "$dest/artex-db.sql.gz"
+      chmod 600 "$dest/artex-db.sql.gz"
+      verify_archive "$dest/artex-db.sql.gz"
+      ok "Verified artex-db.sql.gz"
+    else
+      warn "ARTEX Postgres container is not running; skipping DB dump."
+    fi
   fi
 
-  if [[ -d "$ARTEX_DIR/keys" ]]; then
+  local keys_dir="$ARTEX_DIR/keys"
+  if [[ -d "$ROOT_DIR/data/keys" ]]; then
+    keys_dir="$ROOT_DIR/data/keys"
+  fi
+  if [[ -d "$keys_dir" ]]; then
     local helper_img=""
     if [[ -n "$pg_cid" ]]; then
       helper_img="$(docker inspect --format '{{.Image}}' "$pg_cid" 2>/dev/null || echo '')"
     fi
     if [[ -n "$helper_img" ]]; then
-      log "Backing up artex-docker/keys/ (read-only helper container)..."
+      log "Backing up ${keys_dir#$ROOT_DIR/}/ (read-only helper container)..."
       docker run --rm \
-        -v "$ARTEX_DIR/keys:/from:ro" \
+        -v "$keys_dir:/from:ro" \
         "$helper_img" \
         tar -czf - -C /from . > "$dest/artex-keys.tar.gz"
       chmod 600 "$dest/artex-keys.tar.gz"
@@ -150,7 +168,7 @@ cmd_backup() {
       warn "Could not resolve local Postgres image to archive keys/; run with ARTEX running."
     fi
   else
-    warn "No $ARTEX_DIR/keys directory found; skipping key archive."
+    warn "No keys directory found; skipping key archive."
   fi
 
   mongo_cid="$(ss_dc ps -q mongodb 2>/dev/null || true)"
@@ -338,6 +356,14 @@ cmd_doctor() {
 
   echo
   log "Checking environment files (values never printed)..."
+  if [[ -f "$ROOT_DIR/.env" ]]; then
+    check_env_file "$ROOT_DIR/.env" POSTGRES_PASSWORD || true
+    local u_ver u_prof
+    u_ver="$(read_env_value "$ROOT_DIR/.env" "ARTEX_VERSION")"
+    u_prof="$(read_env_value "$ROOT_DIR/.env" "COMPOSE_PROFILES")"
+    echo "  [unified] ARTEX_VERSION=${u_ver:-0.3.15-unified}"
+    echo "  [unified] COMPOSE_PROFILES=${u_prof:-<core only>}"
+  fi
   check_env_file "$ARTEX_DIR/.env" POSTGRES_PASSWORD ARTEX_RUNNER_TOKEN || true
   local tag shell_flag custom_worker
   tag="$(read_env_value "$ARTEX_DIR/.env" "ARTEX_IMAGE_TAG")"

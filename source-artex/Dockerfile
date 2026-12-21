@@ -1,84 +1,139 @@
 # syntax=docker/dockerfile:1
 #
-# ARTEX source-dev runtime image (multi-stage, tool-parity with artex-worker-kali:0.7.2).
-# Copies static Go recon binaries, nuclei templates, sqlmap, wordlists, and audited
-# origin-IP tool sources directly from local artex-worker-kali:0.7.2 (zero extra Go
-# downloads) and builds an isolated Python 3.12 /opt/origin-venv cleanly for this image.
+# Fast, hardened, self-contained ARTEX Unified Docker build.
+# Uses cached python:3.12-slim-bookworm base + locally compiled ARTEX binary
+# and pre-staged Linux binaries/templates/sqlmap in .docker-staging/ (via
+# ./scripts/stage-tools.sh). Zero ghcr.io/baarai/* dependency.
 #
-# Build (from source-artex/):
-#   ARTEX_OUTPUT=dist/amd64/artex ./build.sh --target linux/amd64
-#   docker compose -f docker-compose.dev.yml up -d --build
-FROM artex-worker-kali:0.7.2 AS worker_tools
+# For clean CI/online multi-stage compilation from scratch, use:
+#   source-artex/Dockerfile.from-source
 
 FROM python:3.12-slim-bookworm
-ARG TARGETARCH
+ARG ARTEX_VERSION=0.3.15-unified
+LABEL org.opencontainers.image.title="ARTEX Unified" \
+      org.opencontainers.image.version="${ARTEX_VERSION}" \
+      org.opencontainers.image.description="Self-contained non-root ARTEX (Go + Next.js) with 27+ recon tools, templates, sqlmap, 23 skills, and wordlists"
 
-# Core CLI + DNS/TLS/web-audit packages from Debian bookworm.
-# Node 20.x via NodeSource for Playwright MCP/CLI compatibility.
+# Core CLI + DNS/TLS/web-audit packages from Debian bookworm (matches cached layer!).
 RUN set -eux; \
     export DEBIAN_FRONTEND=noninteractive; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
-      ca-certificates ripgrep curl wget vim git jq unzip \
-      dnsutils iputils-ping netcat-openbsd inetutils-telnet whois nmap openssl; \
+      ca-certificates ripgrep curl wget jq unzip \
+      dnsutils iputils-ping netcat-openbsd whois nmap openssl; \
     for pkg in sslscan dnsrecon wafw00f whatweb gobuster arjun; do \
       if apt-cache show "$pkg" >/dev/null 2>&1; then \
         apt-get install -y --no-install-recommends "$pkg" || echo "WARN: skipped $pkg"; \
+      else \
+        echo "SKIP (not in base apt repos): $pkg"; \
       fi; \
     done; \
-    curl -fsSL https://deb.nodesource.com/setup_20.x | bash -; \
-    apt-get install -y --no-install-recommends nodejs; \
     rm -rf /var/lib/apt/lists/*
 
-# Optional local Playwright MCP/CLI + Chromium (default 0: reuse the existing
-# playwright-mcp HTTP sidecar on artex-docker_default at http://playwright-mcp:8931/mcp).
-ARG INSTALL_PLAYWRIGHT=0
-RUN if [ "${INSTALL_PLAYWRIGHT}" = "1" ]; then \
-      npm install -g @playwright/mcp@latest @playwright/cli@latest playwright@latest \
-      && playwright-cli --help \
-      && playwright install --with-deps chromium \
-      && rm -rf /var/lib/apt/lists/*; \
-    else \
-      echo "SKIP local Chromium/Playwright (use http://playwright-mcp:8931/mcp sidecar)"; \
+# Copy staged Linux Go recon binaries, nuclei-templates, and sqlmap.
+COPY .docker-staging/bin/ /usr/local/bin/
+COPY .docker-staging/opt/ /opt/
+
+RUN set -eux; \
+    chmod 0755 /usr/local/bin/*; \
+    if [ -d /opt/nuclei-templates ]; then chmod -R a+rX /opt/nuclei-templates; fi; \
+    if [ -d /opt/sqlmap ]; then \
+      chmod -R a+rX /opt/sqlmap; \
+      printf '#!/bin/sh\nexec python3 /opt/sqlmap/sqlmap.py "$@"\n' > /usr/local/bin/sqlmap; \
+      chmod 0755 /usr/local/bin/sqlmap; \
     fi
 
-# Copy static Go recon binaries, nuclei templates, sqlmap, wordlists, and audited
-# origin-IP repo sources from local artex-worker-kali:0.7.2.
-COPY --from=worker_tools /usr/local/bin/nuclei /usr/local/bin/nuclei
-COPY --from=worker_tools /usr/local/bin/httpx /usr/local/bin/httpx
-COPY --from=worker_tools /usr/local/bin/katana /usr/local/bin/katana
-COPY --from=worker_tools /usr/local/bin/subfinder /usr/local/bin/subfinder
-COPY --from=worker_tools /usr/local/bin/ffuf /usr/local/bin/ffuf
-COPY --from=worker_tools /usr/local/bin/dalfox /usr/local/bin/dalfox
-COPY --from=worker_tools /opt/nuclei-templates /opt/nuclei-templates
-COPY --from=worker_tools /opt/sqlmap /opt/sqlmap
-COPY --from=worker_tools /opt/wordlists /opt/wordlists
-COPY --from=worker_tools /opt/origin-tools /opt/origin-tools
-COPY --from=worker_tools /usr/local/bin/artex-toolcheck /usr/local/bin/artex-toolcheck
+# Optional audited origin-IP exposure tools (set INSTALL_ORIGIN_IP_TOOLS=1 when network allows).
+ARG INSTALL_ORIGIN_IP_TOOLS=0
+ARG OIB_COMMIT=dbe728cb5062bc391f6f8fdc883f50d938836fbc
+ARG ZANO_COMMIT=31d2b59a95d0c6522da85ed431f15d8c6b8efa73
+ARG CLOUDRIP_COMMIT=5bd7d54a6976e86bcb5a816886b2b8432a81967c
+ARG CLOAK_COMMIT=2c6faf649170b194e12915c657d9c7ad8c7b6add
 
-# Build isolated Python 3.12 venv for origin-IP tools (avoids 3.11 -> 3.12 ABI mismatch).
 RUN set -eux; \
-    python3 -m venv /opt/origin-venv; \
-    /opt/origin-venv/bin/pip install --no-cache-dir \
-      requests dnspython colorama pyfiglet tqdm ipwhois prettytable beautifulsoup4 cryptography; \
-    printf '#!/bin/sh\nexec python3 /opt/sqlmap/sqlmap.py "$@"\n' > /usr/local/bin/sqlmap; \
-    printf '#!/bin/sh\nexec /opt/origin-venv/bin/python /opt/origin-tools/zano-cfleak/zanocfleak.py "$@"\n' > /usr/local/bin/zano-cfleak; \
-    printf '#!/bin/sh\nexec /opt/origin-venv/bin/python /opt/origin-tools/cloudrip/cloudrip.py "$@"\n' > /usr/local/bin/cloudrip; \
-    printf '#!/bin/sh\nexec /opt/origin-venv/bin/python /opt/origin-tools/cloakquest3r/cloakquest3r.py "$@"\n' > /usr/local/bin/cloakquest3r; \
-    printf '#!/bin/sh\nexec /opt/origin-venv/bin/python /opt/origin-tools/origin-ip-bypass/main.py "$@"\n' > /usr/local/bin/origin-ip-bypass; \
-    chmod 0755 /usr/local/bin/nuclei /usr/local/bin/httpx /usr/local/bin/katana \
-      /usr/local/bin/subfinder /usr/local/bin/ffuf /usr/local/bin/dalfox \
-      /usr/local/bin/sqlmap /usr/local/bin/zano-cfleak /usr/local/bin/cloudrip \
-      /usr/local/bin/cloakquest3r /usr/local/bin/origin-ip-bypass /usr/local/bin/artex-toolcheck; \
-    chmod -R a+rX /opt/nuclei-templates /opt/sqlmap /opt/wordlists /opt/origin-tools /opt/origin-venv
+    if [ "${INSTALL_ORIGIN_IP_TOOLS}" = "1" ]; then \
+      export DEBIAN_FRONTEND=noninteractive; \
+      apt-get update; \
+      apt-get install -y --no-install-recommends git; \
+      python3 -m venv /opt/origin-venv; \
+      /opt/origin-venv/bin/pip install --no-cache-dir \
+        requests dnspython colorama pyfiglet tqdm ipwhois prettytable beautifulsoup4 cryptography; \
+      mkdir -p /opt/origin-tools; \
+      clone_pinned() { \
+        name="$1"; url="$2"; sha="$3"; \
+        git init "/opt/origin-tools/${name}"; \
+        git -C "/opt/origin-tools/${name}" remote add origin "$url"; \
+        git -C "/opt/origin-tools/${name}" fetch --depth 1 origin "$sha"; \
+        git -C "/opt/origin-tools/${name}" checkout --detach FETCH_HEAD; \
+        rm -rf "/opt/origin-tools/${name}/.git"; \
+      }; \
+      clone_pinned origin-ip-bypass https://github.com/MalikHamza7/Origin-Ip-Bypass.git "${OIB_COMMIT}"; \
+      clone_pinned zano-cfleak      https://github.com/zanosecurity/Zano-CFLeak.git     "${ZANO_COMMIT}"; \
+      clone_pinned cloudrip         https://github.com/moscovium-mc/CloudRip.git        "${CLOUDRIP_COMMIT}"; \
+      clone_pinned cloakquest3r     https://github.com/spyboy-productions/CloakQuest3r.git "${CLOAK_COMMIT}"; \
+      chmod -R a+rX /opt/origin-venv /opt/origin-tools; \
+      printf '#!/bin/sh\nexec /opt/origin-venv/bin/python /opt/origin-tools/zano-cfleak/zanocfleak.py "$@"\n' > /usr/local/bin/zano-cfleak; \
+      printf '#!/bin/sh\nexec /opt/origin-venv/bin/python /opt/origin-tools/cloudrip/cloudrip.py "$@"\n' > /usr/local/bin/cloudrip; \
+      printf '#!/bin/sh\nexec /opt/origin-venv/bin/python /opt/origin-tools/cloakquest3r/cloakquest3r.py "$@"\n' > /usr/local/bin/cloakquest3r; \
+      printf '#!/bin/sh\nexec /opt/origin-venv/bin/python /opt/origin-tools/origin-ip-bypass/main.py "$@"\n' > /usr/local/bin/origin-ip-bypass; \
+      chmod 0755 /usr/local/bin/zano-cfleak /usr/local/bin/cloudrip /usr/local/bin/cloakquest3r /usr/local/bin/origin-ip-bypass; \
+      apt-get purge -y --auto-remove git || true; \
+      rm -rf /var/lib/apt/lists/*; \
+    fi
+
+# Optional bbot install (off by default to keep build fast and lean).
+ARG INCLUDE_BBOT=0
+RUN set -eux; \
+    if [ "${INCLUDE_BBOT}" = "1" ]; then \
+      python3 -m venv /opt/bbot; \
+      /opt/bbot/bin/pip install --no-cache-dir bbot; \
+      ln -sf /opt/bbot/bin/bbot /usr/local/bin/bbot; \
+      chmod -R a+rX /opt/bbot; \
+    fi
+
+# Smoke-check helper verifying binaries, templates, wordlists, and skills.
+RUN cat <<'EOF' > /usr/local/bin/artex-toolcheck
+#!/bin/sh
+set -u
+echo "=== ARTEX Unified Tool Check ==="
+echo "arch: $(uname -m) | uid: $(id -u)"
+for c in curl openssl jq whois dig host nmap httpx nuclei ffuf katana subfinder dnsx \
+         tlsx naabu cdncheck mapcidr asnmap alterx urlfinder interactsh-client \
+         gau waybackurls assetfinder gospider hakrawler jsluice qsreplace unfurl anew \
+         subzy favirecon mantra sslscan dnsrecon wafw00f whatweb gobuster arjun \
+         sqlmap dalfox rg python3 bbot zano-cfleak cloudrip cloakquest3r origin-ip-bypass; do
+  if command -v "$c" >/dev/null 2>&1; then
+    printf "  [OK]      %-18s %s\n" "$c" "$(command -v "$c")"
+  else
+    printf "  [MISSING] %-18s\n" "$c"
+  fi
+done
+echo "=== Templates / Wordlists / Skills ==="
+if [ -d /opt/nuclei-templates ]; then echo "  [OK] /opt/nuclei-templates"; else echo "  [MISSING] /opt/nuclei-templates"; fi
+if [ -d /opt/wordlists ]; then echo "  [OK] /opt/wordlists ($(ls -1 /opt/wordlists | wc -l) entries)"; else echo "  [MISSING] /opt/wordlists"; fi
+if [ -d /app/skills ]; then echo "  [OK] /app/skills ($(find /app/skills -mindepth 2 -maxdepth 2 -name SKILL.md | wc -l) skills)"; else echo "  [MISSING] /app/skills"; fi
+EOF
+RUN chmod 0755 /usr/local/bin/artex-toolcheck
+
+# Create unprivileged runtime user (UID/GID 10001) matching ARTEX security posture.
+RUN set -eux; \
+    groupadd --gid 10001 artex; \
+    useradd --uid 10001 --gid 10001 --home-dir /home/artex --create-home --shell /bin/sh artex; \
+    mkdir -p /app/data /app/keys; \
+    chown -R 10001:10001 /app /home/artex
 
 WORKDIR /app
-COPY dist/${TARGETARCH}/artex /app/artex
-COPY start.sh /app/start.sh
-RUN chmod +x /app/artex /app/start.sh
-COPY skills/ /app/skills/
+COPY --chown=10001:10001 .docker-staging/artex /app/artex
+COPY --chown=10001:10001 source-artex/start.sh /app/start.sh
+COPY --chown=10001:10001 skills/ /app/skills/
+COPY --chown=10001:10001 wordlists/ /opt/wordlists/
+RUN chmod +x /app/artex /app/start.sh && chmod -R a+rX /app/skills /opt/wordlists
 
-VOLUME ["/app/data"]
+ENV HOME=/home/artex \
+    ARTEX_JWT_KEY_DIR=/app/keys
+
+USER 10001:10001
+VOLUME ["/app/data", "/app/keys"]
 EXPOSE 8787 8788
 ENTRYPOINT ["/app/start.sh"]
 CMD ["-addr", ":8787", "-proxy", ":8788"]

@@ -1,0 +1,27 @@
+# syntax=docker/dockerfile:1
+# Standalone Playwright MCP HTTP sidecar (internal network only, :8931/mcp).
+# Replaces the old dependency on ghcr.io/baarai/artex:0.7.2.
+FROM node:22-bookworm-slim
+
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+    NODE_ENV=production
+
+RUN set -eux; \
+    export DEBIAN_FRONTEND=noninteractive; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ca-certificates curl; \
+    npm install -g @playwright/mcp@latest; \
+    npx playwright-core install --with-deps chromium; \
+    rm -rf /var/lib/apt/lists/* /root/.npm
+
+EXPOSE 8931
+ENTRYPOINT ["playwright-mcp"]
+CMD [ \
+  "--headless", \
+  "--browser", "chromium", \
+  "--no-sandbox", \
+  "--host", "0.0.0.0", \
+  "--port", "8931", \
+  "--isolated", \
+  "--allowed-hosts", "playwright-mcp:8931,localhost:8931,127.0.0.1:8931" \
+]
