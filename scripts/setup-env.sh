@@ -14,6 +14,7 @@ ENV_FILE="$ROOT_DIR/.env"
 EXAMPLE_FILE="$ROOT_DIR/.env.example"
 MODE="auto"          # auto | staged | from-source
 WITH_CVE_TOOLS=0
+INTERACTIVE=0
 PRINT_STATUS=0
 
 usage() {
@@ -21,6 +22,8 @@ usage() {
 Usage: ./scripts/setup-env.sh [options]
 
 Options:
+  --interactive          Guided prompt wizard for timezone, CVE tools & API keys
+                         (hidden input; never echoes or logs secret values)
   --from-source          Set ARTEX_DOCKERFILE=source-artex/Dockerfile.from-source
   --staged               Set ARTEX_DOCKERFILE=source-artex/Dockerfile
   --with-cve-tools       Set INSTALL_CVE_TOOLS=1 (optional grype + pip-audit)
@@ -33,6 +36,7 @@ EOF
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --interactive|-i) INTERACTIVE=1 ;;
     --from-source)    MODE="from-source" ;;
     --staged)         MODE="staged" ;;
     --with-cve-tools) WITH_CVE_TOOLS=1 ;;
@@ -64,8 +68,10 @@ elif [[ "$MODE" == "auto" ]]; then
   fi
 fi
 
-python3 - "$ENV_FILE" "$EXAMPLE_FILE" "$MODE" "$RESOLVED_DOCKERFILE" "$WITH_CVE_TOOLS" "$PRINT_STATUS" <<'PY'
-import os, pathlib, secrets, sys
+PY_SCRIPT="$(mktemp)"
+trap 'rm -f "$PY_SCRIPT"' EXIT
+cat <<'PY' > "$PY_SCRIPT"
+import getpass, os, pathlib, secrets, sys
 
 env_path = pathlib.Path(sys.argv[1])
 ex_path = pathlib.Path(sys.argv[2])
@@ -73,6 +79,7 @@ mode = sys.argv[3]
 resolved_df = sys.argv[4]
 with_cve = sys.argv[5] == "1"
 print_status = sys.argv[6] == "1"
+interactive = sys.argv[7] == "1"
 
 created = not env_path.exists()
 existing_lines = env_path.read_text(encoding="utf-8").splitlines() if not created else []
@@ -158,7 +165,99 @@ else:
         if set_key(lines, "INSTALL_CVE_TOOLS", "1"):
             changed = True
 
-# 4. Always enforce recommended safety & CVE intelligence defaults if blank/missing.
+# 4. Optional guided wizard for API keys, timezone, and optional CVE tools.
+if interactive:
+    def prompt_text(label, default=""):
+        suffix = f" [{default}]" if default else ""
+        sys.stdout.write(f"{label}{suffix}: ")
+        sys.stdout.flush()
+        raw = sys.stdin.readline()
+        if not sys.stdin.isatty():
+            sys.stdout.write("\n")
+        if raw == "":
+            return default
+        val = raw.strip()
+        return val if val else default
+
+    def prompt_secret(label, already_set=False):
+        hint = " (Enter to keep current)" if already_set else " (hidden, Enter to skip)"
+        prompt = f"{label}{hint}: "
+        if sys.stdin.isatty():
+            val = getpass.getpass(prompt).strip()
+        else:
+            sys.stdout.write(prompt)
+            sys.stdout.flush()
+            val = sys.stdin.readline().rstrip("\r\n").strip()
+            sys.stdout.write("\n")
+        return val if val else None
+
+    cur = parse_kv(lines)
+    print("\n=== ARTEX Guided .env Setup ===")
+    print(f"Target file: {env_path}")
+    print(f"Build mode : {cur.get('ARTEX_DOCKERFILE', resolved_df)}")
+    print("Leave optional fields blank (press Enter) to skip or keep existing values.\n")
+
+    tz_default = cur.get("TIMEZONE", "").strip() or "Asia/Manila"
+    tz = prompt_text("Timezone", tz_default)
+    if set_key(lines, "TIMEZONE", tz):
+        changed = True
+
+    cve_default = "y" if (with_cve or cur.get("INSTALL_CVE_TOOLS", "0").strip() == "1") else "n"
+    cve_ans = prompt_text("Install optional CVE/SBOM tools (grype + pip-audit)? (y/n)", cve_default).lower()
+    cve_val = "1" if cve_ans in ("y", "yes", "1", "true") else "0"
+    if set_key(lines, "INSTALL_CVE_TOOLS", cve_val):
+        changed = True
+
+    print("\nLLM Provider (choose 1-4):")
+    print("  1) Skip / keep current (configure later in Web UI: System -> LLM)")
+    print("  2) Anthropic Claude (ANTHROPIC_API_KEY)")
+    print("  3) OpenAI (OPENAI_API_KEY)")
+    print("  4) Custom OpenAI-compatible (OpenRouter, DeepSeek, Groq, Ollama, etc.)")
+    choice = prompt_text("Select option", "1")
+    cur = parse_kv(lines)
+
+    if choice == "2":
+        if set_key(lines, "ARTEX_LLM_PROVIDER", "anthropic"):
+            changed = True
+        key = prompt_secret("ANTHROPIC_API_KEY", bool(cur.get("ANTHROPIC_API_KEY", "").strip()))
+        if key is not None and set_key(lines, "ANTHROPIC_API_KEY", key):
+            changed = True
+        model = prompt_text("ARTEX_LLM_MODEL (blank = default claude-opus-4-8)", cur.get("ARTEX_LLM_MODEL", "").strip())
+        if model and set_key(lines, "ARTEX_LLM_MODEL", model):
+            changed = True
+    elif choice == "3":
+        if set_key(lines, "ARTEX_LLM_PROVIDER", "openai"):
+            changed = True
+        key = prompt_secret("OPENAI_API_KEY", bool(cur.get("OPENAI_API_KEY", "").strip()))
+        if key is not None and set_key(lines, "OPENAI_API_KEY", key):
+            changed = True
+        model = prompt_text("ARTEX_LLM_MODEL (blank = default gpt-4o)", cur.get("ARTEX_LLM_MODEL", "").strip())
+        if model and set_key(lines, "ARTEX_LLM_MODEL", model):
+            changed = True
+    elif choice == "4":
+        if set_key(lines, "ARTEX_LLM_PROVIDER", "openai"):
+            changed = True
+        base_url = prompt_text("ARTEX_LLM_BASE_URL (e.g. https://openrouter.ai/api/v1)", cur.get("ARTEX_LLM_BASE_URL", "").strip())
+        if base_url and set_key(lines, "ARTEX_LLM_BASE_URL", base_url):
+            changed = True
+        model = prompt_text("ARTEX_LLM_MODEL (e.g. openai/gpt-4o-mini)", cur.get("ARTEX_LLM_MODEL", "").strip())
+        if model and set_key(lines, "ARTEX_LLM_MODEL", model):
+            changed = True
+        key = prompt_secret("OPENAI_API_KEY (or provider key)", bool(cur.get("OPENAI_API_KEY", "").strip()))
+        if key is not None and set_key(lines, "OPENAI_API_KEY", key):
+            changed = True
+
+    print("\nOptional CVE Intelligence API keys (both work anonymously when blank):")
+    cur = parse_kv(lines)
+    nvd_key = prompt_secret("NVD_API_KEY", bool(cur.get("NVD_API_KEY", "").strip()))
+    if nvd_key is not None and set_key(lines, "NVD_API_KEY", nvd_key):
+        changed = True
+    gh_token = prompt_secret("GITHUB_TOKEN", bool(cur.get("GITHUB_TOKEN", "").strip()))
+    if gh_token is not None and set_key(lines, "GITHUB_TOKEN", gh_token):
+        changed = True
+    print("")
+
+# 5. Always enforce recommended safety & CVE intelligence defaults if blank/missing.
 cur = parse_kv(lines)
 for k in ("ARTEX_UNTRUSTED_BOUNDARY", "ARTEX_REDACT_SECRETS", "ARTEX_CVE_INTEL_ONLINE"):
     if not cur.get(k, "").strip():
@@ -185,6 +284,10 @@ if print_status:
         "ARTEX_DOCKERFILE",
         "ARTEX_VERSION",
         "ARTEX_BIND_ADDR",
+        "TIMEZONE",
+        "ARTEX_LLM_PROVIDER",
+        "ARTEX_LLM_MODEL",
+        "ARTEX_LLM_BASE_URL",
         "INSTALL_ORIGIN_IP_TOOLS",
         "INCLUDE_BBOT",
         "INSTALL_SKILL_TOOLS",
@@ -201,3 +304,4 @@ if print_status:
         state = "[set]" if final.get(sk, "").strip() else "[empty]"
         print(f"  {sk}={state}")
 PY
+python3 "$PY_SCRIPT" "$ENV_FILE" "$EXAMPLE_FILE" "$MODE" "$RESOLVED_DOCKERFILE" "$WITH_CVE_TOOLS" "$PRINT_STATUS" "$INTERACTIVE"
