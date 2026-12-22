@@ -328,6 +328,14 @@ type FindingDTO struct {
 	VerifiedBy        string `json:"verified_by,omitempty"`
 	VerifiedAt        string `json:"verified_at,omitempty"`
 	SLADueAt          string `json:"sla_due_at,omitempty"`
+	PoCSteps          string `json:"poc_steps,omitempty"`
+	PoCCommand        string `json:"poc_command,omitempty"`
+	PoCBaseline       string `json:"poc_baseline,omitempty"`
+	PoCObserved       string `json:"poc_observed,omitempty"`
+	PoCRetestCmd      string `json:"poc_retest_cmd,omitempty"`
+	HardeningSnippet  string `json:"hardening_snippet,omitempty"`
+	ProofGrade        string `json:"proof_grade,omitempty"`
+	ProofHash         string `json:"proof_hash,omitempty"`
 
 	Summary   string `json:"summary"`
 	Evidence  string `json:"evidence"`
@@ -476,6 +484,14 @@ func findingFromDB(f *db.DBFinding, assets map[int64]*db.Asset) FindingDTO {
 		DetectionRule:     f.DetectionRule,
 		VerificationState: f.VerificationState,
 		VerifiedBy:        f.VerifiedBy,
+		PoCSteps:          f.PoCSteps,
+		PoCCommand:        f.PoCCommand,
+		PoCBaseline:       f.PoCBaseline,
+		PoCObserved:       f.PoCObserved,
+		PoCRetestCmd:      f.PoCRetestCmd,
+		HardeningSnippet:  f.HardeningSnippet,
+		ProofGrade:        f.ProofGrade,
+		ProofHash:         f.ProofHash,
 		Summary:           f.Summary,
 		Evidence:          f.Evidence,
 		Report:            f.Report,

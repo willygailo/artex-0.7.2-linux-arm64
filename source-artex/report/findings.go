@@ -36,86 +36,137 @@ func findingTitle(f *db.DBFinding) string {
 // FindingsMarkdown 把一批 findings 整合成一份汇总报告(摘要 + 按严重等级分组,
 // 每条含类别/状态/所属任务/证据/详细报告)。
 func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
-	items := append([]*db.DBFinding(nil), fs...)
-	sortFindingsForExport(items)
+	return TaskReportMarkdown(fs, TaskReportMeta{
+		Kind:              "final",
+		IncludeUnverified: true,
+		GeneratedAt:       generatedAt,
+	})
+}
+
+// TaskReportMarkdown renders a proof-first Markdown report (supporting live,
+// paused, stopped, and final snapshots) with hardening scorecard and appendix.
+func TaskReportMarkdown(fs []*db.DBFinding, meta TaskReportMeta) string {
+	verified, weak := splitFindingsByProof(fs)
+	counts := ComputeTaskReportCounts(fs)
+	scorecard := BuildHardeningScorecard(fs)
 
 	var b strings.Builder
-	b.WriteString("# Findings Summary Report\n\n")
+	title := nz(meta.TaskTitle, "Findings Summary Report")
+	fmt.Fprintf(&b, "# %s\n\n", title)
+	fmt.Fprintf(&b, "> **%s**\n\n", kindBannerText(meta.Kind))
 	b.WriteString("- **Platform**: ARTEX (Developer: Willy Gailo)\n")
-	b.WriteString("- **Authorization**: Authorized scoped assessment\n")
-	fmt.Fprintf(&b, "- **Generated at**: %s\n", generatedAt.Format("2006-01-02 15:04:05"))
-	fmt.Fprintf(&b, "- **Total findings**: %d\n\n", len(items))
-
-	// 摘要:各严重等级计数。
-	counts := map[string]int{}
-	for _, f := range items {
-		counts[f.Severity]++
+	if meta.RoEClient != "" || meta.RoERef != "" {
+		fmt.Fprintf(&b, "- **Authorization / RoE**: Client=%s | Ref=%s | Profile=%s\n", nz(meta.RoEClient, "—"), nz(meta.RoERef, "—"), nz(meta.RoEProfile, "standard"))
+	} else {
+		b.WriteString("- **Authorization**: Authorized scoped assessment\n")
 	}
-	b.WriteString("## Summary\n\n")
-	b.WriteString("| Severity | Count |\n| --- | --- |\n")
-	for _, s := range []struct{ key, label string }{
-		{"critical", "Critical"}, {"high", "High"}, {"medium", "Medium"}, {"low", "Low"},
-	} {
-		fmt.Fprintf(&b, "| %s | %d |\n", s.label, counts[s.key])
+	if meta.Goal != "" {
+		fmt.Fprintf(&b, "- **Goal**: %s\n", meta.Goal)
 	}
-	b.WriteString("\n")
+	fmt.Fprintf(&b, "- **Generated at**: %s\n", meta.GeneratedAt.Format("2006-01-02 15:04:05"))
+	fmt.Fprintf(&b, "- **Hardening Score**: %d/100\n", scorecard.Score)
+	fmt.Fprintf(&b, "- **Confirmed Findings (Proof-Backed)**: %d (Strong: %d | Moderate: %d)\n", counts.Total, counts.StrongProof, counts.ModerateProof)
+	fmt.Fprintf(&b, "- **Unverified / Weak-Proof Leads**: %d\n\n", counts.UnverifiedLeads)
 
-	if len(items) == 0 {
-		b.WriteString("_No matching findings._\n")
-		return b.String()
+	b.WriteString("## Executive Summary\n\n")
+	b.WriteString("| Severity | Proof-Backed Count |\n| --- | :---: |\n")
+	fmt.Fprintf(&b, "| Critical | %d |\n", counts.Critical)
+	fmt.Fprintf(&b, "| High | %d |\n", counts.High)
+	fmt.Fprintf(&b, "| Medium | %d |\n", counts.Medium)
+	fmt.Fprintf(&b, "| Low | %d |\n\n", counts.Low)
+
+	b.WriteString(HardeningChecklistMarkdown(scorecard))
+
+	if len(verified) == 0 {
+		b.WriteString("## Verified Findings\n\n_No proof-backed confirmed findings in this snapshot._\n\n")
+	} else {
+		b.WriteString("## Verified Findings (With PoC & Hardening)\n\n")
+		for i, f := range verified {
+			writeFindingMarkdownSection(&b, i+1, f)
+		}
 	}
 
-	b.WriteString("## Finding Details\n\n")
-	for i, f := range items {
-		fmt.Fprintf(&b, "### %d. [%s] %s\n\n", i+1, strings.ToUpper(nz(f.Severity, "info")), findingTitle(f))
-		if f.VulnClass != "" {
-			fmt.Fprintf(&b, "- **Category**: %s\n", f.VulnClass)
+	if meta.IncludeUnverified && len(weak) > 0 {
+		b.WriteString("## Appendix: Unverified / Weak-Proof Leads\n\n")
+		b.WriteString("_The items below lack complete reproducible proof and are excluded from confirmed executive totals until verified._\n\n")
+		for i, f := range weak {
+			writeFindingMarkdownSection(&b, i+1, f)
 		}
-		fmt.Fprintf(&b, "- **Status**: %s\n", nz(f.Status, "pending"))
-		fmt.Fprintf(&b, "- **Verification**: %s\n", nz(f.VerificationState, "unverified"))
-		if f.SeenCount > 1 {
-			fmt.Fprintf(&b, "- **Occurrences (deduplicated)**: %d\n", f.SeenCount)
-		}
-		if f.CVSSScore > 0 {
-			fmt.Fprintf(&b, "- **CVSS**: %.1f %s\n", f.CVSSScore, f.CVSSVector)
-		}
-		if f.CWEID != "" {
-			fmt.Fprintf(&b, "- **CWE**: %s\n", f.CWEID)
-		}
-		if f.OWASPCategory != "" {
-			fmt.Fprintf(&b, "- **OWASP**: %s\n", f.OWASPCategory)
-		}
-		if f.AttackTechnique != "" {
-			fmt.Fprintf(&b, "- **ATT&CK / WSTG**: %s\n", f.AttackTechnique)
-		}
-		if f.SLADueAt != nil {
-			fmt.Fprintf(&b, "- **SLA Due**: %s\n", f.SLADueAt.Format("2006-01-02"))
-		}
-		if desc := strings.TrimSpace(f.TaskDescription); desc != "" {
-			fmt.Fprintf(&b, "- **Task**: %s\n", desc)
-		}
-		fmt.Fprintf(&b, "- **Discovered at**: %s\n\n", f.CreatedAt.Format("2006-01-02 15:04:05"))
-		if s := strings.TrimSpace(f.Summary); s != "" {
-			fmt.Fprintf(&b, "%s\n\n", guard.RedactSecrets(s))
-		}
-		if e := strings.TrimSpace(f.Evidence); e != "" {
-			fmt.Fprintf(&b, "**Evidence:**\n\n```\n%s\n```\n\n", guard.RedactSecrets(e))
-		}
-		if rem := strings.TrimSpace(f.Remediation); rem != "" {
-			fmt.Fprintf(&b, "**Remediation:**\n\n%s\n\n", guard.RedactSecrets(rem))
-		}
-		if det := strings.TrimSpace(f.DetectionRule); det != "" {
-			fmt.Fprintf(&b, "**Purple-Team Detection Guidance:**\n\n```\n%s\n```\n\n", guard.RedactSecrets(det))
-		}
-		if rep := strings.TrimSpace(f.Report); rep != "" {
-			b.WriteString("**Detailed Report:**\n\n")
-			b.WriteString(guard.RedactSecrets(rep))
-			b.WriteString("\n\n")
-		}
-		b.WriteString(findingTrafficMarkdown(f, false))
-		b.WriteString("---\n\n")
 	}
 	return b.String()
+}
+
+func writeFindingMarkdownSection(b *strings.Builder, idx int, f *db.DBFinding) {
+	grade := strings.ToUpper(effectiveProofGrade(f))
+	hash := effectiveProofHash(f)
+	fmt.Fprintf(b, "### %d. [%s] %s\n\n", idx, strings.ToUpper(nz(f.Severity, "info")), guard.RedactSecrets(findingTitle(f)))
+	if f.VulnClass != "" {
+		fmt.Fprintf(b, "- **Category**: %s\n", f.VulnClass)
+	}
+	fmt.Fprintf(b, "- **Proof Grade**: %s\n", grade)
+	if hash != "" {
+		fmt.Fprintf(b, "- **Proof Integrity (SHA-256)**: `%s`\n", hash)
+	}
+	fmt.Fprintf(b, "- **Status**: %s | **Verification**: %s\n", nz(f.Status, "pending"), nz(f.VerificationState, "unverified"))
+	if f.SeenCount > 1 {
+		fmt.Fprintf(b, "- **Occurrences (deduplicated)**: %d\n", f.SeenCount)
+	}
+	if f.CVSSScore > 0 {
+		fmt.Fprintf(b, "- **CVSS**: %.1f %s\n", f.CVSSScore, f.CVSSVector)
+	}
+	if f.CWEID != "" {
+		fmt.Fprintf(b, "- **CWE**: %s\n", f.CWEID)
+	}
+	if f.OWASPCategory != "" {
+		fmt.Fprintf(b, "- **OWASP**: %s\n", f.OWASPCategory)
+	}
+	if f.AttackTechnique != "" {
+		fmt.Fprintf(b, "- **ATT&CK / WSTG**: %s\n", f.AttackTechnique)
+	}
+	if f.SLADueAt != nil {
+		fmt.Fprintf(b, "- **SLA Due**: %s\n", f.SLADueAt.Format("2006-01-02"))
+	}
+	if desc := strings.TrimSpace(f.TaskDescription); desc != "" {
+		fmt.Fprintf(b, "- **Task**: %s\n", desc)
+	}
+	fmt.Fprintf(b, "- **Discovered at**: %s\n\n", f.CreatedAt.Format("2006-01-02 15:04:05"))
+	if s := strings.TrimSpace(f.Summary); s != "" {
+		fmt.Fprintf(b, "%s\n\n", guard.RedactSecrets(s))
+	}
+	if st := strings.TrimSpace(f.PoCSteps); st != "" {
+		fmt.Fprintf(b, "**PoC Steps:**\n\n%s\n\n", guard.RedactSecrets(st))
+	}
+	if cmd := strings.TrimSpace(f.PoCCommand); cmd != "" {
+		fmt.Fprintf(b, "**Reproduce Command:**\n\n```sh\n%s\n```\n\n", guard.RedactSecrets(cmd))
+	}
+	if base := strings.TrimSpace(f.PoCBaseline); base != "" {
+		fmt.Fprintf(b, "**Baseline / Control:**\n\n```\n%s\n```\n\n", guard.RedactSecrets(base))
+	}
+	if obs := strings.TrimSpace(f.PoCObserved); obs != "" {
+		fmt.Fprintf(b, "**Observed Proof Output:**\n\n```\n%s\n```\n\n", guard.RedactSecrets(obs))
+	}
+	if e := strings.TrimSpace(f.Evidence); e != "" {
+		fmt.Fprintf(b, "**Evidence:**\n\n```\n%s\n```\n\n", guard.RedactSecrets(e))
+	}
+	if rem := strings.TrimSpace(f.Remediation); rem != "" {
+		fmt.Fprintf(b, "**Remediation:**\n\n%s\n\n", guard.RedactSecrets(rem))
+	}
+	if hs := strings.TrimSpace(f.HardeningSnippet); hs != "" {
+		fmt.Fprintf(b, "**Hardening Snippet:**\n\n```\n%s\n```\n\n", guard.RedactSecrets(hs))
+	}
+	if rt := strings.TrimSpace(f.PoCRetestCmd); rt != "" {
+		fmt.Fprintf(b, "**Retest Verification Command:**\n\n```sh\n%s\n```\n\n", guard.RedactSecrets(rt))
+	}
+	if det := strings.TrimSpace(f.DetectionRule); det != "" {
+		fmt.Fprintf(b, "**Purple-Team Detection Guidance:**\n\n```\n%s\n```\n\n", guard.RedactSecrets(det))
+	}
+	if rep := strings.TrimSpace(f.Report); rep != "" {
+		b.WriteString("**Detailed Report:**\n\n")
+		b.WriteString(guard.RedactSecrets(rep))
+		b.WriteString("\n\n")
+	}
+	b.WriteString(findingTrafficMarkdown(f, false))
+	b.WriteString("---\n\n")
 }
 
 // SingleFindingMarkdown 渲染单条漏洞为一份独立 Markdown(用于「一漏洞一文件」打包)。
@@ -124,6 +175,10 @@ func SingleFindingMarkdown(f *db.DBFinding, generatedAt time.Time) string {
 	fmt.Fprintf(&b, "# [%s] %s\n\n", strings.ToUpper(nz(f.Severity, "info")), findingTitle(f))
 	if f.VulnClass != "" {
 		fmt.Fprintf(&b, "- **Category**: %s\n", f.VulnClass)
+	}
+	fmt.Fprintf(&b, "- **Proof Grade**: %s\n", strings.ToUpper(effectiveProofGrade(f)))
+	if hash := effectiveProofHash(f); hash != "" {
+		fmt.Fprintf(&b, "- **Proof Integrity (SHA-256)**: `%s`\n", hash)
 	}
 	fmt.Fprintf(&b, "- **Severity**: %s\n", nz(f.Severity, "info"))
 	fmt.Fprintf(&b, "- **Status**: %s\n", nz(f.Status, "pending"))
@@ -135,18 +190,36 @@ func SingleFindingMarkdown(f *db.DBFinding, generatedAt time.Time) string {
 	if s := strings.TrimSpace(f.Summary); s != "" {
 		fmt.Fprintf(&b, "## Overview\n\n%s\n\n", guard.RedactSecrets(s))
 	}
+	if st := strings.TrimSpace(f.PoCSteps); st != "" {
+		fmt.Fprintf(&b, "## PoC Steps\n\n%s\n\n", guard.RedactSecrets(st))
+	}
+	if cmd := strings.TrimSpace(f.PoCCommand); cmd != "" {
+		fmt.Fprintf(&b, "## Reproduce Command\n\n```sh\n%s\n```\n\n", guard.RedactSecrets(cmd))
+	}
+	if base := strings.TrimSpace(f.PoCBaseline); base != "" {
+		fmt.Fprintf(&b, "## Baseline / Control\n\n```\n%s\n```\n\n", guard.RedactSecrets(base))
+	}
+	if obs := strings.TrimSpace(f.PoCObserved); obs != "" {
+		fmt.Fprintf(&b, "## Observed Proof Output\n\n```\n%s\n```\n\n", guard.RedactSecrets(obs))
+	}
 	if e := strings.TrimSpace(f.Evidence); e != "" {
 		fmt.Fprintf(&b, "## Evidence\n\n```\n%s\n```\n\n", guard.RedactSecrets(e))
 	}
 	if rem := strings.TrimSpace(f.Remediation); rem != "" {
 		fmt.Fprintf(&b, "## Remediation\n\n%s\n\n", guard.RedactSecrets(rem))
 	}
+	if hs := strings.TrimSpace(f.HardeningSnippet); hs != "" {
+		fmt.Fprintf(&b, "## Hardening Snippet\n\n```\n%s\n```\n\n", guard.RedactSecrets(hs))
+	}
+	if rt := strings.TrimSpace(f.PoCRetestCmd); rt != "" {
+		fmt.Fprintf(&b, "## Retest Verification Command\n\n```sh\n%s\n```\n\n", guard.RedactSecrets(rt))
+	}
 	if det := strings.TrimSpace(f.DetectionRule); det != "" {
 		fmt.Fprintf(&b, "## Purple-Team Detection Guidance\n\n```\n%s\n```\n\n", guard.RedactSecrets(det))
 	}
 	if rep := strings.TrimSpace(f.Report); rep != "" {
 		b.WriteString("## Detailed Report\n\n")
-		b.WriteString(rep)
+		b.WriteString(guard.RedactSecrets(rep))
 		b.WriteString("\n")
 	}
 	b.WriteString(findingTrafficMarkdown(f, true))

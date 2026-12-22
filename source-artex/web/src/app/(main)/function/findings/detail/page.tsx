@@ -382,6 +382,60 @@ function FindingDetailInner() {
                 </FieldRow>
               </CardContent>
             </Card>
+
+            {(finding.proof_grade || finding.poc_steps || finding.poc_command || finding.poc_observed || finding.hardening_snippet || finding.poc_retest_cmd) && (
+              <Card className="lg:col-span-2">
+                <CardHeader className="flex flex-row items-center justify-between gap-2">
+                  <CardTitle className="text-sm">Proof-of-Concept &amp; Hardening Pack</CardTitle>
+                  <Badge variant={finding.proof_grade === "strong" ? "default" : finding.proof_grade === "moderate" ? "secondary" : "outline"} className="uppercase text-[10px]">
+                    proof: {finding.proof_grade || "weak"}
+                  </Badge>
+                </CardHeader>
+                <CardContent className="space-y-3 text-xs">
+                  {finding.proof_hash ? (
+                    <div className="font-mono text-[11px] text-muted-foreground break-all">
+                      <strong>SHA-256 Proof Hash:</strong> {finding.proof_hash}
+                    </div>
+                  ) : null}
+                  {finding.poc_steps ? (
+                    <div>
+                      <div className="font-medium mb-1">Reproduction Steps</div>
+                      <pre className="whitespace-pre-wrap rounded bg-muted p-2.5 font-mono text-[11px]">{finding.poc_steps}</pre>
+                    </div>
+                  ) : null}
+                  {finding.poc_command ? (
+                    <div>
+                      <div className="font-medium mb-1">Reproduce Command (Sanitized)</div>
+                      <pre className="whitespace-pre-wrap rounded bg-muted p-2.5 font-mono text-[11px]">{finding.poc_command}</pre>
+                    </div>
+                  ) : null}
+                  {(finding.poc_baseline || finding.poc_observed) ? (
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                      <div>
+                        <div className="font-medium mb-1">Baseline / Control</div>
+                        <pre className="whitespace-pre-wrap rounded bg-muted p-2.5 font-mono text-[11px]">{finding.poc_baseline || "—"}</pre>
+                      </div>
+                      <div>
+                        <div className="font-medium mb-1">Observed Proof Output</div>
+                        <pre className="whitespace-pre-wrap rounded bg-muted p-2.5 font-mono text-[11px]">{finding.poc_observed || "—"}</pre>
+                      </div>
+                    </div>
+                  ) : null}
+                  {finding.hardening_snippet ? (
+                    <div>
+                      <div className="font-medium mb-1">Hardening Snippet</div>
+                      <pre className="whitespace-pre-wrap rounded bg-muted p-2.5 font-mono text-[11px]">{finding.hardening_snippet}</pre>
+                    </div>
+                  ) : null}
+                  {finding.poc_retest_cmd ? (
+                    <div>
+                      <div className="font-medium mb-1">Retest Verification Command</div>
+                      <pre className="whitespace-pre-wrap rounded bg-muted p-2.5 font-mono text-[11px]">{finding.poc_retest_cmd}</pre>
+                    </div>
+                  ) : null}
+                </CardContent>
+              </Card>
+            )}
           </div>
         </TabsContent>
 

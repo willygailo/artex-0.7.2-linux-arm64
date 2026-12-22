@@ -511,6 +511,14 @@ export interface Finding {
   verified_by?: string;
   verified_at?: string;
   sla_due_at?: string;
+  poc_steps?: string;
+  poc_command?: string;
+  poc_baseline?: string;
+  poc_observed?: string;
+  poc_retest_cmd?: string;
+  hardening_snippet?: string;
+  proof_grade?: "strong" | "moderate" | "weak" | string;
+  proof_hash?: string;
   summary: string;
   evidence: string;
   report?: string; // 详细报告(Markdown);仅详情接口返回,列表为空
@@ -1649,6 +1657,30 @@ export interface TaskSwarmStatus {
   total_workers: number;
   roles: SwarmRoleStatus[];
   waves?: SwarmWaveStatus[];
+}
+
+export interface TaskReportCounts {
+  total: number;
+  critical: number;
+  high: number;
+  medium: number;
+  low: number;
+  unverified_leads: number;
+  strong_proof: number;
+  moderate_proof: number;
+  weak_proof: number;
+}
+
+export interface TaskReportSummary {
+  id: number;
+  task_id: number;
+  kind: "live" | "paused" | "stopped" | "final" | string;
+  title: string;
+  task_status: string;
+  include_unverified: boolean;
+  counts: TaskReportCounts;
+  hardening_score: number;
+  created_at: string;
 }
 
 export interface PlaybookPreset {

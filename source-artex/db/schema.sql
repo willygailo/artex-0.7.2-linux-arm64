@@ -1115,6 +1115,30 @@ ALTER TABLE findings ADD COLUMN IF NOT EXISTS verification_state TEXT NOT NULL D
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS verified_by        TEXT NOT NULL DEFAULT '';
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS verified_at        TIMESTAMPTZ;
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS sla_due_at         TIMESTAMPTZ;
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS poc_steps          TEXT NOT NULL DEFAULT '';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS poc_command        TEXT NOT NULL DEFAULT '';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS poc_baseline       TEXT NOT NULL DEFAULT '';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS poc_observed       TEXT NOT NULL DEFAULT '';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS poc_retest_cmd     TEXT NOT NULL DEFAULT '';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS hardening_snippet  TEXT NOT NULL DEFAULT '';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS proof_grade        TEXT NOT NULL DEFAULT 'weak';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS proof_hash         TEXT NOT NULL DEFAULT '';
+
+CREATE TABLE IF NOT EXISTS task_reports (
+    id                 BIGSERIAL PRIMARY KEY,
+    task_id            BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    kind               TEXT NOT NULL CHECK (kind IN ('live','paused','stopped','final')),
+    title              TEXT NOT NULL DEFAULT '',
+    task_status        TEXT NOT NULL DEFAULT '',
+    include_unverified BOOLEAN NOT NULL DEFAULT TRUE,
+    counts_json        JSONB NOT NULL DEFAULT '{}',
+    hardening_score    INTEGER NOT NULL DEFAULT 0,
+    markdown_body      TEXT NOT NULL DEFAULT '',
+    html_body          TEXT NOT NULL DEFAULT '',
+    sarif_body         TEXT NOT NULL DEFAULT '',
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_task_reports_task ON task_reports(task_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_findings_task ON findings(task_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_findings_time ON findings(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_findings_task_fp ON findings(task_id, fingerprint) WHERE fingerprint <> '';

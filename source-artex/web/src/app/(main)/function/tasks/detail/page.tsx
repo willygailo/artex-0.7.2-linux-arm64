@@ -5,7 +5,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
-import { ArchiveIcon, ArrowLeftIcon, BrainIcon, CheckIcon, CircleAlertIcon, PauseIcon, PlayIcon } from "lucide-react";
+import { ArchiveIcon, ArrowLeftIcon, BrainIcon, CheckIcon, CircleAlertIcon, FileTextIcon, PauseIcon, PlayIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { StatusBadge } from "@/components/status-badge";
@@ -280,11 +280,42 @@ function TaskDetailInner() {
     if (task && ["done", "failed", "timeout"].includes(task.status)) return;
     const next = !paused;
     try {
-      await api.controlTask(id, next ? "pause" : "resume");
+      const res = await api.controlTask(id, next ? "pause" : "resume", next ? { generate_report: true } : undefined);
       setPaused(next);
-      toast.success(next ? "Exploration paused" : "Exploration resumed");
+      if (next && res.report_id) {
+        toast.success(`Exploration paused — interim report snapshot #${res.report_id} saved`);
+      } else {
+        toast.success(next ? "Exploration paused" : "Exploration resumed");
+      }
     } catch (e) {
       toast.error("Action failed: " + (e as Error).message);
+    }
+  }
+
+  async function generateReportNow() {
+    try {
+      const snap = await api.generateTaskReport(id, { include_unverified: true });
+      setTab("report");
+      toast.success(`Report snapshot #${snap.id} (${snap.kind}) generated`);
+    } catch (e) {
+      toast.error("Generate report failed: " + (e as Error).message);
+    }
+  }
+
+  async function stopAndReport() {
+    if (!task || ["done", "failed", "timeout"].includes(task.status)) {
+      await generateReportNow();
+      return;
+    }
+    try {
+      const res = await api.controlTask(id, "pause", { generate_report: true });
+      setPaused(true);
+      setTab("report");
+      toast.success(
+        res.report_id ? `Stopped & saved report snapshot #${res.report_id}` : "Stopped — opening Reports tab",
+      );
+    } catch (e) {
+      toast.error("Stop & Report failed: " + (e as Error).message);
     }
   }
 
@@ -395,6 +426,16 @@ function TaskDetailInner() {
               </TooltipTrigger>
               <TooltipContent>{archiveDisabledReason}</TooltipContent>
             </Tooltip>
+          )}
+          <Button size="sm" variant="outline" onClick={() => void generateReportNow()}>
+            <FileTextIcon data-icon="inline-start" />
+            Generate Report
+          </Button>
+          {!paused && !terminal && (
+            <Button size="sm" variant="destructive" onClick={() => void stopAndReport()}>
+              <PauseIcon data-icon="inline-start" />
+              Stop &amp; Report
+            </Button>
           )}
           <Button size="sm" variant={controlVariant} onClick={togglePause} disabled={terminal}>
             {controlIcon}

@@ -334,6 +334,8 @@ type RecordFindingInput struct {
 	CVSSScore                                            float64
 	AttackTechnique, Remediation, DetectionRule          string
 	VerificationState, VerifiedBy                        string
+	PoCSteps, PoCCommand, PoCBaseline                    string
+	PoCObserved, PoCRetestCmd, HardeningSnippet          string
 }
 
 // DefaultSLAForSeverity computes the default target remediation due date from severity.
@@ -440,13 +442,22 @@ func RecordFindingTx(ctx context.Context, tx *sql.Tx, in RecordFindingInput, pre
 				cvss_score=CASE WHEN cvss_score=0 THEN $8 ELSE cvss_score END,
 				attack_technique=CASE WHEN attack_technique='' THEN $9 ELSE attack_technique END,
 				remediation=CASE WHEN remediation='' THEN $10 ELSE remediation END,
-				detection_rule=CASE WHEN detection_rule='' THEN $11 ELSE detection_rule END
+				detection_rule=CASE WHEN detection_rule='' THEN $11 ELSE detection_rule END,
+				poc_steps=CASE WHEN poc_steps='' THEN $12 ELSE poc_steps END,
+				poc_command=CASE WHEN poc_command='' THEN $13 ELSE poc_command END,
+				poc_baseline=CASE WHEN poc_baseline='' THEN $14 ELSE poc_baseline END,
+				poc_observed=CASE WHEN poc_observed='' THEN $15 ELSE poc_observed END,
+				poc_retest_cmd=CASE WHEN poc_retest_cmd='' THEN $16 ELSE poc_retest_cmd END,
+				hardening_snippet=CASE WHEN hardening_snippet='' THEN $17 ELSE hardening_snippet END
 				WHERE id=$1`,
 				existID, newSev, newEv, newCount,
 				strings.TrimSpace(in.CWEID), strings.TrimSpace(in.OWASPCategory),
 				strings.TrimSpace(in.CVSSVector), in.CVSSScore,
 				strings.TrimSpace(in.AttackTechnique), strings.TrimSpace(in.Remediation),
-				strings.TrimSpace(in.DetectionRule)); err != nil {
+				strings.TrimSpace(in.DetectionRule),
+				strings.TrimSpace(in.PoCSteps), strings.TrimSpace(in.PoCCommand),
+				strings.TrimSpace(in.PoCBaseline), strings.TrimSpace(in.PoCObserved),
+				strings.TrimSpace(in.PoCRetestCmd), strings.TrimSpace(in.HardeningSnippet)); err != nil {
 				return nil, err
 			}
 			if err := AddFindingTrafficTx(tx, existID, prepared); err != nil {
@@ -459,6 +470,15 @@ func RecordFindingTx(ctx context.Context, tx *sql.Tx, in RecordFindingInput, pre
 			out.Deduplicated = true
 			out.SeenCount = newCount
 			out.Traffic, err = FindingTrafficTx(tx, out.FindingID)
+			if err == nil {
+				tmp := &DBFinding{
+					Evidence: newEv, VerificationState: in.VerificationState,
+					PoCSteps: in.PoCSteps, PoCCommand: in.PoCCommand, PoCBaseline: in.PoCBaseline,
+					PoCObserved: in.PoCObserved, TrafficBindings: out.Traffic.Bindings,
+				}
+				_, _ = tx.Exec(`UPDATE findings SET proof_grade=$2, proof_hash=$3 WHERE id=$1`,
+					existID, ComputeProofGrade(tmp), ComputeProofHash(tmp))
+			}
 			return out, err
 		}
 	}
@@ -489,17 +509,33 @@ VALUES($1,'finding',$2,9,'confirmed',$3) RETURNING id`, in.ExplorationID, string
 	if due := DefaultSLAForSeverity(in.Severity, time.Now()); due != nil {
 		slaDue = *due
 	}
+	tmpBindings := make([]FindingTrafficBinding, 0, len(prepared))
+	for _, p := range prepared {
+		tmpBindings = append(tmpBindings, FindingTrafficBinding{Role: p.Ref.Role, Snapshot: p.Snapshot})
+	}
+	tmpProof := &DBFinding{
+		Evidence: in.Evidence, VerificationState: vstate,
+		PoCSteps: in.PoCSteps, PoCCommand: in.PoCCommand, PoCBaseline: in.PoCBaseline,
+		PoCObserved: in.PoCObserved, TrafficBindings: tmpBindings,
+	}
+	proofGrade := ComputeProofGrade(tmpProof)
+	proofHash := ComputeProofHash(tmpProof)
 	if err := tx.QueryRow(`INSERT INTO findings(
 		task_id,node_id,vulnclass,name,severity,summary,evidence,worker,asset_ids,fingerprint,seen_count,
 		cwe_id,owasp_category,cvss_vector,cvss_score,attack_technique,remediation,detection_rule,
-		verification_state,verified_by,verified_at,sla_due_at)
-VALUES(NULLIF($1,0),$2,$3,$4,$5,$6,$7,$8,$9,$10,1,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING id`,
+		verification_state,verified_by,verified_at,sla_due_at,
+		poc_steps,poc_command,poc_baseline,poc_observed,poc_retest_cmd,hardening_snippet,proof_grade,proof_hash)
+VALUES(NULLIF($1,0),$2,$3,$4,$5,$6,$7,$8,$9,$10,1,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29) RETURNING id`,
 		in.TaskID, out.NodeID, in.VulnClass, in.Name, in.Severity, in.Summary, in.Evidence, in.Worker, string(raw), fp,
 		strings.TrimSpace(in.CWEID), strings.TrimSpace(in.OWASPCategory),
 		strings.TrimSpace(in.CVSSVector), in.CVSSScore,
 		strings.TrimSpace(in.AttackTechnique), strings.TrimSpace(in.Remediation),
 		strings.TrimSpace(in.DetectionRule), vstate, strings.TrimSpace(in.VerifiedBy),
-		verifiedAt, slaDue).Scan(&out.FindingID); err != nil {
+		verifiedAt, slaDue,
+		strings.TrimSpace(in.PoCSteps), strings.TrimSpace(in.PoCCommand),
+		strings.TrimSpace(in.PoCBaseline), strings.TrimSpace(in.PoCObserved),
+		strings.TrimSpace(in.PoCRetestCmd), strings.TrimSpace(in.HardeningSnippet),
+		proofGrade, proofHash).Scan(&out.FindingID); err != nil {
 		return nil, err
 	}
 	// 在**同一事务**里登记一条推送事件：提交即保证「漏洞落库」与「推送任务存在」

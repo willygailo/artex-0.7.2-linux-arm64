@@ -59,8 +59,9 @@ Automatically classify the target (`URL` / `domain` / `IP` / `CIDR` / `API` / `r
 
 - Wave 5 — Independent Verification & Deduplication (`verifier_worker`)
   - Treat every scanner hit as a lead (`record_fact`), NOT a confirmed vulnerability, until independently reproduced with minimal, non-destructive proof.
-  - Attach exact captured `:8788` HTTP traffic via `traffic_refs` / `bind_finding_traffic` when available (or verbatim command/file:line evidence for non-HTTP findings).
-  - Note: ARTEX auto-dispatches `verifier_worker` for unverified `critical`/`high` findings and deduplicates findings per `(task_id, fingerprint)` while tracking `seen_count`. Verify every candidate before closing out.
+  - For every finding submitted via `report_finding`, ALWAYS include real, visible, redacted proof & hardening fields: `poc_steps`, `poc_command` (sanitized replay command), `poc_baseline` (control), `poc_observed` (verbatim redacted output), `hardening_snippet` (ready-to-apply fix/config), `poc_retest_cmd` (safe verification command after fix), and `traffic_refs` when HTTP traffic was captured (`:8788`).
+  - Note: ARTEX computes Proof Quality (`strong` / `moderate` / `weak`) + SHA-256 `proof_hash`, auto-dispatches `verifier_worker` for unverified `critical`/`high` findings, deduplicates per `(task_id, fingerprint)` while tracking `seen_count`, and separates weak-proof leads into the Unverified Appendix.
+  - Report snapshots can be generated anytime (live while running, automatically on Stop/Pause via **Stop & Report**, or Final) inside the Task **Reports** tab.
 
 - Wave 6 — Purple-Team Enrichment & Executive Reporting (`purple_team_worker`)
   - Do NOT run invasive probes in Wave 6.

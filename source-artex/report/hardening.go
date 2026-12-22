@@ -1,0 +1,241 @@
+package report
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/Autumn-27/artex/db"
+)
+
+// TaskReportMeta supplies context for on-demand, paused/stopped, and final report snapshots.
+type TaskReportMeta struct {
+	Kind              string // live | paused | stopped | final
+	TaskTitle         string
+	Goal              string
+	TaskStatus        string
+	RoEClient         string
+	RoERef            string
+	RoEProfile        string
+	IncludeUnverified bool
+	GeneratedAt       time.Time
+}
+
+// HardeningDomainScore summarizes posture for one enterprise security domain.
+type HardeningDomainScore struct {
+	Domain         string `json:"domain"`
+	Status         string `json:"status"` // critical_gap | needs_hardening | pass
+	StatusLabel    string `json:"status_label"`
+	FindingsCount  int    `json:"findings_count"`
+	HighestSev     string `json:"highest_severity,omitempty"`
+	Recommendation string `json:"recommendation"`
+}
+
+// HardeningScorecard aggregates the 8-domain baseline score.
+type HardeningScorecard struct {
+	Score   int                    `json:"score"`
+	Domains []HardeningDomainScore `json:"domains"`
+}
+
+type domainMatcher struct {
+	name string
+	keys []string
+	rec  string
+}
+
+var hardeningDomains = []domainMatcher{
+	{
+		name: "TLS & Transport",
+		keys: []string{"tls", "ssl", "https", "hsts", "cipher", "certificate", "cert", "mixed content"},
+		rec:  "Enforce TLS 1.2/1.3, modern AEAD ciphers, valid certs, and HSTS with preload.",
+	},
+	{
+		name: "HTTP / CORS / CSP Headers",
+		keys: []string{"cors", "csp", "header", "x-frame", "clickjack", "cookie", "samesite", "httponly", "referrer"},
+		rec:  "Set strict CSP (avoid unsafe-inline/eval), HSTS, X-Content-Type-Options, exact CORS origins, and Secure/HttpOnly/SameSite cookies.",
+	},
+	{
+		name: "Auth, Session & SSO",
+		keys: []string{"auth", "oauth", "oidc", "saml", "sso", "jwt", "session", "login", "pkce", "idor", "bola", "rbac", "privilege"},
+		rec:  "Enforce strict redirect_uri + PKCE + state/nonce, rotate sessions on login, invalidate on logout, and verify server-side authorization.",
+	},
+	{
+		name: "API, GraphQL & Realtime",
+		keys: []string{"api", "graphql", "introspection", "websocket", "cswsh", "grpc", "openapi", "swagger", "rest"},
+		rec:  "Disable unneeded introspection/reflection, enforce Origin checks on WS, rate-limit queries, and validate per-object access control.",
+	},
+	{
+		name: "DNS & Email Security",
+		keys: []string{"dns", "spf", "dmarc", "dkim", "axfr", "dnssec", "caa", "subdomain takeover", "cname"},
+		rec:  "Disable AXFR, enable DNSSEC, publish strict SPF/DMARC (p=reject)/DKIM/CAA, and clean dangling CNAME records.",
+	},
+	{
+		name: "Cloud, Edge & WAF",
+		keys: []string{"s3", "gcs", "azure", "bucket", "storage", "cdn", "waf", "origin", "cache-control", "cloudfront", "cloudflare"},
+		rec:  "Enable public access blocks, lock origin servers to CDN IPs/mTLS, and apply no-store cache headers on authenticated routes.",
+	},
+	{
+		name: "Secrets Hygiene",
+		keys: []string{"secret", "credential", "api key", "token", "private key", ".env", "password", "leak", "gitleaks", "trufflehog"},
+		rec:  "Rotate exposed credentials immediately, purge from git/bundles, and enable pre-commit/CI secret scanning.",
+	},
+	{
+		name: "Supply-Chain, IaC & K8s",
+		keys: []string{"sbom", "cve", "dependency", "trivy", "syft", "semgrep", "checkov", "terraform", "kubernetes", "k8s", "docker", "container", "ci/cd", "workflow", "github actions"},
+		rec:  "Pin dependencies and CI action SHAs, run non-root containers, enforce least-privilege IAM/RBAC, and patch Critical/High CVEs.",
+	},
+}
+
+func matchesDomain(f *db.DBFinding, keys []string) bool {
+	hay := strings.ToLower(f.VulnClass + " " + f.Name + " " + f.Summary + " " + f.OWASPCategory + " " + f.CWEID)
+	for _, k := range keys {
+		if strings.Contains(hay, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// BuildHardeningScorecard computes a deterministic 0–100 hardening baseline score
+// across 8 core enterprise domains from verified/confirmed findings.
+func BuildHardeningScorecard(fs []*db.DBFinding) HardeningScorecard {
+	domains := make([]HardeningDomainScore, 0, len(hardeningDomains))
+	score := 100
+
+	for _, dm := range hardeningDomains {
+		ds := HardeningDomainScore{
+			Domain:         dm.name,
+			Status:         "pass",
+			StatusLabel:    "Pass / No Confirmed Issues",
+			Recommendation: dm.rec,
+		}
+		hiRank := 0
+		for _, f := range fs {
+			if effectiveProofGrade(f) == db.ProofGradeWeak {
+				continue
+			}
+			if !matchesDomain(f, dm.keys) {
+				continue
+			}
+			ds.FindingsCount++
+			r := db.SeverityRank(f.Severity)
+			if r > hiRank {
+				hiRank = r
+				ds.HighestSev = strings.ToLower(f.Severity)
+			}
+		}
+		switch {
+		case hiRank >= 3: // critical or high
+			ds.Status = "critical_gap"
+			ds.StatusLabel = "Critical Gap"
+			if hiRank == 4 {
+				score -= 18
+			} else {
+				score -= 12
+			}
+		case hiRank > 0: // medium or low
+			ds.Status = "needs_hardening"
+			ds.StatusLabel = "Needs Hardening"
+			if hiRank == 2 {
+				score -= 7
+			} else {
+				score -= 3
+			}
+		}
+		domains = append(domains, ds)
+	}
+	if score < 0 {
+		score = 0
+	}
+	return HardeningScorecard{Score: score, Domains: domains}
+}
+
+func effectiveProofGrade(f *db.DBFinding) string {
+	if g := strings.ToLower(strings.TrimSpace(f.ProofGrade)); g == db.ProofGradeStrong || g == db.ProofGradeModerate || g == db.ProofGradeWeak {
+		// Re-check dynamically when traffic bindings are loaded so bound snapshots always upgrade accurately.
+		computed := db.ComputeProofGrade(f)
+		if computed == db.ProofGradeStrong || (computed == db.ProofGradeModerate && g == db.ProofGradeWeak) {
+			return computed
+		}
+		return g
+	}
+	return db.ComputeProofGrade(f)
+}
+
+func effectiveProofHash(f *db.DBFinding) string {
+	if len(f.TrafficBindings) > 0 || strings.TrimSpace(f.ProofHash) == "" {
+		return db.ComputeProofHash(f)
+	}
+	return f.ProofHash
+}
+
+// ComputeTaskReportCounts builds summary counts and proof quality metrics.
+// Weak-proof items are counted under UnverifiedLeads & WeakProof rather than inflating confirmed C/H/M/L totals.
+func ComputeTaskReportCounts(fs []*db.DBFinding) db.TaskReportCounts {
+	var c db.TaskReportCounts
+	for _, f := range fs {
+		g := effectiveProofGrade(f)
+		switch g {
+		case db.ProofGradeStrong:
+			c.StrongProof++
+		case db.ProofGradeModerate:
+			c.ModerateProof++
+		default:
+			c.WeakProof++
+			c.UnverifiedLeads++
+			continue
+		}
+		c.Total++
+		switch strings.ToLower(f.Severity) {
+		case "critical":
+			c.Critical++
+		case "high":
+			c.High++
+		case "medium":
+			c.Medium++
+		case "low":
+			c.Low++
+		}
+	}
+	return c
+}
+
+func splitFindingsByProof(fs []*db.DBFinding) (verified, weak []*db.DBFinding) {
+	items := append([]*db.DBFinding(nil), fs...)
+	sortFindingsForExport(items)
+	for _, f := range items {
+		if effectiveProofGrade(f) == db.ProofGradeWeak {
+			weak = append(weak, f)
+		} else {
+			verified = append(verified, f)
+		}
+	}
+	return verified, weak
+}
+
+// HardeningChecklistMarkdown renders the 8-domain hardening scorecard as Markdown.
+func HardeningChecklistMarkdown(sc HardeningScorecard) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# ARTEX Hardening Baseline Checklist (Score: %d/100)\n\n", sc.Score)
+	b.WriteString("| Domain | Status | Confirmed Findings | Highest Severity | Recommended Hardening |\n")
+	b.WriteString("| --- | --- | :---: | :---: | --- |\n")
+	for _, d := range sc.Domains {
+		fmt.Fprintf(&b, "| %s | %s | %d | %s | %s |\n",
+			d.Domain, d.StatusLabel, d.FindingsCount, nz(strings.ToUpper(d.HighestSev), "—"), d.Recommendation)
+	}
+	b.WriteString("\n")
+	return b.String()
+}
+
+func kindBannerText(kind string) string {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "paused":
+		return "INTERIM REPORT — PAUSED BY OPERATOR"
+	case "stopped":
+		return "INTERIM REPORT — STOPPED BY OPERATOR"
+	case "final":
+		return "FINAL ASSESSMENT REPORT"
+	default:
+		return "LIVE SNAPSHOT — ASSESSMENT IN PROGRESS"
+	}
+}

@@ -1253,8 +1253,14 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		"cvss_vector":      str("Optional CVSS v3.1 vector string"),
 		"cvss_score":       map[string]any{"type": "number", "description": "Optional CVSS v3.1 numeric score (0.0-10.0)"},
 		"attack_technique": str("Optional MITRE ATT&CK or OWASP WSTG ID (e.g., WSTG-ATHZ-02, T1190)"),
-		"remediation":      str("Optional concrete remediation guidance"),
-		"detection_rule":   str("Optional Purple-Team SIEM/WAF detection hint or Sigma snippet"),
+		"remediation":       str("Optional concrete remediation guidance"),
+		"detection_rule":    str("Optional Purple-Team SIEM/WAF detection hint or Sigma snippet"),
+		"poc_steps":         str("Optional step-by-step non-destructive reproduction steps"),
+		"poc_command":       str("Optional sanitized curl/CLI command demonstrating the issue"),
+		"poc_baseline":      str("Optional baseline/control output for comparison"),
+		"poc_observed":      str("Optional verbatim proof output observed from the target (redacted)"),
+		"poc_retest_cmd":    str("Optional safe command to verify the fix after remediation"),
+		"hardening_snippet": str("Optional ready-to-apply config/header/code/IAM hardening snippet"),
 		"intent_id":        idp("Current task's intent id"), "asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Affected asset id(s)"},
 		"evidence":         str("Evidence/PoC text"),
 		"evidence_hint_id": idp("Optional: hint node ID in this task corresponding to this vulnerability, automatically carrying its structured traffic_refs; cannot reference inherited hints or hints belonging to other vulnerabilities"),
@@ -1270,6 +1276,12 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			AttackTechnique                              string            `json:"attack_technique"`
 			Remediation                                  string            `json:"remediation"`
 			DetectionRule                                string            `json:"detection_rule"`
+			PoCSteps                                     string            `json:"poc_steps"`
+			PoCCommand                                   string            `json:"poc_command"`
+			PoCBaseline                                  string            `json:"poc_baseline"`
+			PoCObserved                                  string            `json:"poc_observed"`
+			PoCRetestCmd                                 string            `json:"poc_retest_cmd"`
+			HardeningSnippet                             string            `json:"hardening_snippet"`
 			IntentID                                     json.RawMessage   `json:"intent_id"`
 			AssetIDs                                     []json.RawMessage `json:"asset_ids"`
 			TrafficRefs                                  []db.TrafficRef   `json:"traffic_refs"`
@@ -1302,6 +1314,8 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			Summary: a.Summary, Evidence: a.Evidence, Worker: t.worker, AssetIDs: pidList(a.AssetIDs),
 			CWEID: a.CWEID, OWASPCategory: a.OWASPCategory, CVSSVector: a.CVSSVector, CVSSScore: a.CVSSScore,
 			AttackTechnique: a.AttackTechnique, Remediation: a.Remediation, DetectionRule: a.DetectionRule,
+			PoCSteps: a.PoCSteps, PoCCommand: a.PoCCommand, PoCBaseline: a.PoCBaseline,
+			PoCObserved: a.PoCObserved, PoCRetestCmd: a.PoCRetestCmd, HardeningSnippet: a.HardeningSnippet,
 		}
 		if t.worker == "verifier_worker" {
 			input.VerificationState = "confirmed"

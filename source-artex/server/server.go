@@ -749,6 +749,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/tasks/{id}/swarm", s.taskSwarm)
 	mux.HandleFunc("PATCH /api/tasks/{id}/swarm/roles/{role}", s.taskSwarmRoleControl)
 	mux.HandleFunc("GET /api/playbooks", s.listPlaybooks)
+	mux.HandleFunc("GET /api/tasks/{id}/reports", s.taskReportsList)
+	mux.HandleFunc("POST /api/tasks/{id}/reports/generate", s.taskReportGenerate)
+	mux.HandleFunc("GET /api/tasks/{id}/reports/{rid}/download", s.taskReportDownload)
 	mux.HandleFunc("GET /api/tasks/{id}/roe", s.taskRoEGet)
 	mux.HandleFunc("PUT /api/tasks/{id}/roe", s.taskRoEUpdate)
 
@@ -1164,7 +1167,8 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Action string `json:"action"`
+		Action         string `json:"action"`
+		GenerateReport *bool  `json:"generate_report"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, err.Error())
@@ -1178,6 +1182,21 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, 409, err.Error())
 		return
+	}
+	autoSnap := req.Action == "pause" && (req.GenerateReport == nil || *req.GenerateReport)
+	if autoSnap {
+		snap, snapErr := s.generateTaskReportSnapshot(r.Context(), t, "paused", "", true)
+		if snapErr == nil && snap != nil {
+			writeJSON(w, 200, map[string]any{
+				"id":          result.ID,
+				"paused":      result.Paused,
+				"queued":      result.Queued,
+				"status":      result.Status,
+				"report_id":   snap.ID,
+				"report_kind": snap.Kind,
+			})
+			return
+		}
 	}
 	writeJSON(w, 200, result)
 }

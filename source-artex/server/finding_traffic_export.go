@@ -2,6 +2,8 @@ package server
 
 import (
 	"archive/zip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,6 +29,42 @@ func writeFindingsEvidenceZip(out io.Writer, findings []*db.DBFinding, stage str
 func writeFindingsZipEntries(zw *zip.Writer, findings []*db.DBFinding, stage string, now time.Time) error {
 	store := evidence.New(nil, nil, stage) // private export copy; not subject to GC
 	used := map[string]int{}
+	var manifestLines []string
+	manifestLines = append(manifestLines,
+		"ARTEX Proof Integrity Manifest (SHA-256)",
+		"Platform: ARTEX (Developer: Willy Gailo)",
+		"Generated: "+now.UTC().Format(time.RFC3339),
+		"",
+	)
+	addTextEntry := func(entryName, body string) error {
+		w, err := zw.Create(entryName)
+		if err != nil {
+			return err
+		}
+		if _, err = io.WriteString(w, body); err != nil {
+			return err
+		}
+		sum := sha256.Sum256([]byte(body))
+		manifestLines = append(manifestLines, fmt.Sprintf("%s  %s", hex.EncodeToString(sum[:]), entryName))
+		return nil
+	}
+
+	sc := report.BuildHardeningScorecard(findings)
+	if err := addTextEntry("SUMMARY_REPORT.md", report.FindingsMarkdown(findings, now)); err != nil {
+		return err
+	}
+	if err := addTextEntry("HARDENING_CHECKLIST.md", report.HardeningChecklistMarkdown(sc)); err != nil {
+		return err
+	}
+	if err := addTextEntry("REPORT.html", report.FindingsHTML(findings, now)); err != nil {
+		return err
+	}
+	if sarifBytes, err := report.FindingsSARIF(findings, now); err == nil {
+		if err := addTextEntry("REPORT.sarif.json", string(sarifBytes)); err != nil {
+			return err
+		}
+	}
+
 	for _, f := range findings {
 		base := report.FindingFilename(f)
 		name := base
@@ -34,13 +72,11 @@ func writeFindingsZipEntries(zw *zip.Writer, findings []*db.DBFinding, stage str
 			name = fmt.Sprintf("%s-%d.md", strings.TrimSuffix(base, ".md"), n+1)
 		}
 		used[base]++
-		w, err := zw.Create(name)
-		if err != nil {
+		body := report.SingleFindingMarkdown(f, now)
+		if err := addTextEntry(name, body); err != nil {
 			return err
 		}
-		if _, err = io.WriteString(w, report.SingleFindingMarkdown(f, now)); err != nil {
-			return err
-		}
+		manifestLines = append(manifestLines, fmt.Sprintf("  finding #%d grade=%s proof_hash=%s", f.ID, f.ProofGrade, db.ComputeProofHash(f)))
 		for _, b := range f.TrafficBindings {
 			prefix := fmt.Sprintf("evidence/%d/%d/", f.ID, b.ID)
 			w, err := zw.Create(prefix + "manifest.json")
@@ -86,7 +122,12 @@ func writeFindingsZipEntries(zw *zip.Writer, findings []*db.DBFinding, stage str
 			}
 		}
 	}
-	return nil
+	mw, err := zw.Create("PROOF_MANIFEST.txt")
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(mw, strings.Join(manifestLines, "\n")+"\n")
+	return err
 }
 
 func buildFindingsEvidenceZip(path string, findings []*db.DBFinding, stage string, now time.Time) error {

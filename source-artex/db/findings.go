@@ -45,6 +45,14 @@ type DBFinding struct {
 	VerifiedBy        string
 	VerifiedAt        *time.Time
 	SLADueAt          *time.Time
+	PoCSteps          string
+	PoCCommand        string
+	PoCBaseline       string
+	PoCObserved       string
+	PoCRetestCmd      string
+	HardeningSnippet  string
+	ProofGrade        string
+	ProofHash         string
 	CreatedAt         time.Time
 	TaskDescription   string // populated via LEFT JOIN on tasks
 }
@@ -139,7 +147,10 @@ const findingSelectCols = `f.id, f.task_id, f.node_id, f.vulnclass, COALESCE(f.n
 	       COALESCE(f.cvss_vector, ''), COALESCE(f.cvss_score, 0), COALESCE(f.attack_technique, ''),
 	       COALESCE(f.remediation, ''), COALESCE(f.detection_rule, ''),
 	       COALESCE(NULLIF(f.verification_state, ''), 'unverified'), COALESCE(f.verified_by, ''),
-	       f.verified_at, f.sla_due_at`
+	       f.verified_at, f.sla_due_at,
+	       COALESCE(f.poc_steps, ''), COALESCE(f.poc_command, ''), COALESCE(f.poc_baseline, ''),
+	       COALESCE(f.poc_observed, ''), COALESCE(f.poc_retest_cmd, ''), COALESCE(f.hardening_snippet, ''),
+	       COALESCE(NULLIF(f.proof_grade, ''), 'weak'), COALESCE(f.proof_hash, '')`
 
 // scanFindingRow scans one row shaped like findingSelectCols (+ optional report col).
 func scanFindingRow(scan func(...any) error, withReport bool) (*DBFinding, error) {
@@ -153,6 +164,8 @@ func scanFindingRow(scan func(...any) error, withReport bool) (*DBFinding, error
 		&f.SeenCount, &f.CWEID, &f.OWASPCategory, &f.CVSSVector, &f.CVSSScore,
 		&f.AttackTechnique, &f.Remediation, &f.DetectionRule,
 		&f.VerificationState, &f.VerifiedBy, &verifiedAt, &slaDueAt,
+		&f.PoCSteps, &f.PoCCommand, &f.PoCBaseline, &f.PoCObserved,
+		&f.PoCRetestCmd, &f.HardeningSnippet, &f.ProofGrade, &f.ProofHash,
 	}
 	if withReport {
 		dest = append(dest, &f.Report)

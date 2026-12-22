@@ -312,8 +312,11 @@ export const api = {
       active_llm_profile_id: activeLLMProfileId ?? null,
     }),
   deleteTask: (id: string, options: DeleteTaskOptions) => del<DeleteTaskResult>(`/tasks/${id}`, options),
-  controlTask: (id: string, action: "pause" | "resume") =>
-    post<{ id: string; paused: boolean; queued: boolean; status: string }>(`/tasks/${id}/control`, { action }),
+  controlTask: (id: string, action: "pause" | "resume", opts?: { generate_report?: boolean }) =>
+    post<{ id: string; paused: boolean; queued: boolean; status: string; report_id?: number; report_kind?: string }>(
+      `/tasks/${id}/control`,
+      { action, ...(opts ?? {}) },
+    ),
   controlTasksBatch: (taskIds: string[], action: "pause" | "resume") =>
     post<{ items: BatchControlItem[] }>("/tasks/control/batch", { task_ids: taskIds, action }),
   taskArchives: (input?: { page?: number; size?: number; q?: string; state?: string }) => {
@@ -385,6 +388,11 @@ export const api = {
       body,
     ),
   playbooks: () => get<{ playbooks: import("./types").PlaybookPreset[] }>(`/playbooks`),
+  taskReports: (id: string) => get<{ reports: import("./types").TaskReportSummary[] }>(`/tasks/${id}/reports`),
+  generateTaskReport: (id: string, body?: { kind?: string; title?: string; include_unverified?: boolean }) =>
+    post<import("./types").TaskReportSummary>(`/tasks/${id}/reports/generate`, body ?? {}),
+  taskReportDownloadUrl: (id: string, reportId: number, format: "html" | "md" | "md-zip" | "sarif" | "json" | "csv") =>
+    `/api/tasks/${encodeURIComponent(id)}/reports/${reportId}/download?format=${format}`,
   taskRoE: (id: string) => get<import("./types").TaskRoE>(`/tasks/${id}/roe`),
   updateTaskRoE: (
     id: string,

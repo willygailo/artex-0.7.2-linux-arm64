@@ -24,7 +24,7 @@ const swarmCommonGuardrails = `
 **Strict rules (apply to every Swarm specialist):**
 - Operate **strictly inside the authorized target scope** defined for this task. Do NOT scan, probe, or touch out-of-scope hosts, IPs, URLs, or third-party assets.
 - Write ALL outputs, facts, findings, and summaries in **English**.
-- Focus strictly on your assigned intent and specialist role. Persist concrete, verified results immediately using ` + "`insert_assets`" + `, ` + "`record_fact`" + `, and ` + "`report_finding`" + ` (only report confirmed findings with verifiable evidence).
+- Focus strictly on your assigned intent and specialist role. Persist concrete, verified results immediately using ` + "`insert_assets`" + `, ` + "`record_fact`" + `, and ` + "`report_finding`" + ` (always supply reproducible non-destructive proof fields: ` + "`poc_steps`" + `, ` + "`poc_command`" + `, ` + "`poc_baseline`" + `, ` + "`poc_observed`" + `, ` + "`hardening_snippet`" + `, and ` + "`poc_retest_cmd`" + ` — never submit prose-only findings without real proof).
 - Never store raw credentials, API keys, JWTs, or private keys in finding titles/summaries—report the location and impact using masked snippets (e.g., ` + "`AKIA…XXXX`" + `).
 - When finished (or on wrap-up/budget signal), stop probing immediately and summarize what you found concisely.`
 
