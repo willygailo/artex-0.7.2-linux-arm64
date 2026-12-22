@@ -248,6 +248,9 @@ if interactive:
             changed = True
 
     print("\nOptional CVE Intelligence API keys (both work anonymously when blank):")
+    print("  NVD_API_KEY  -> https://nvd.nist.gov/developers/request-an-api-key")
+    print("  GITHUB_TOKEN -> https://github.com/settings/personal-access-tokens/new (no repo scopes needed)")
+    print("                  or classic: https://github.com/settings/tokens/new")
     cur = parse_kv(lines)
     nvd_key = prompt_secret("NVD_API_KEY", bool(cur.get("NVD_API_KEY", "").strip()))
     if nvd_key is not None and set_key(lines, "NVD_API_KEY", nvd_key):

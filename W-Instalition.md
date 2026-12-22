@@ -54,7 +54,7 @@ The wizard walks you through:
 1. `TIMEZONE` (press Enter to keep `Asia/Manila`).
 2. Optional CVE/SBOM pack (`grype` + `pip-audit`, default `n` to keep the first build faster).
 3. **LLM Provider** (`1` Skip & configure later in Web UI, `2` Anthropic Claude, `3` OpenAI, `4` Custom OpenAI-compatible like OpenRouter/DeepSeek/Groq/Ollama).
-4. Optional `NVD_API_KEY` and `GITHUB_TOKEN` (press Enter to skip — free anonymous mode works without them).
+4. Optional `NVD_API_KEY` ([get free key](https://nvd.nist.gov/developers/request-an-api-key)) and `GITHUB_TOKEN` ([fine-grained token](https://github.com/settings/personal-access-tokens/new) or [classic token](https://github.com/settings/tokens/new) — press Enter to skip; free anonymous mode works without them).
 
 ### Option B — Manual Edit with `nano .env`
 
@@ -85,10 +85,16 @@ OPENAI_API_KEY=sk-or-...
 
 Optional CVE Intelligence API keys (both work anonymously when blank; adding keys only increases API rate limits):
 
+- **NVD API Key (free)**: https://nvd.nist.gov/developers/request-an-api-key
+- **GitHub Token (free, read-only public advisories — no repo scopes needed)**:
+  - Fine-grained (recommended): https://github.com/settings/personal-access-tokens/new
+  - Classic: https://github.com/settings/tokens/new
+
 ```dotenv
 # Free key: https://nvd.nist.gov/developers/request-an-api-key
 NVD_API_KEY=
-# Optional GitHub token for higher GHSA advisory rate limits
+# Free token (no repo scopes needed for public GHSA advisories):
+# https://github.com/settings/personal-access-tokens/new
 GITHUB_TOKEN=
 ```
 
