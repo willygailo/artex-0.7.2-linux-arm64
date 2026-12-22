@@ -1,27 +1,66 @@
 # ARTEX Step-by-Step Fresh Installation Guide
 
-Follow **Step 0 → Step 6** in order — no jumping between sections.
+Follow **Step 0 → Step 4** in order — no jumping between sections.
 No local Go, Node.js, or `.docker-staging/` folder is required on a fresh clone.
 
 ```mermaid
 flowchart LR
-    S0["Step 0\nCheck Tools"] --> S1["Step 1\ngit clone & cd"]
+    S0["Step 0\nUpdate Tools"] --> S1["Step 1\ngit clone & cd"]
     S1 --> S2["Step 2\n.env & API Keys"]
-    S2 --> S3["Step 3\nCreate data/"]
-    S3 --> S4["Step 4\nFresh Docker Build"]
-    S4 --> S5["Step 5\nMCPs & Smoke Test"]
-    S5 --> S6["Step 6\nBrowser Setup"]
+    S2 --> S3["Step 3\n./scripts/install.sh"]
+    S3 --> S4["Step 4\nBrowser Setup"]
 ```
 
 ---
 
-## Step 0 — Check Requirements
+## Step 0 — Install / Update Requirements First
 
-Make sure you have `git`, `docker`, `docker compose`, `python3`, **~15 GB free disk**, and **4–8 GB RAM**:
+Update your core tools (`git`, `python3`, `docker`, `docker compose`, `docker buildx`, `curl`, `jq`, `nano`) before cloning. Host `go` and `node` are **not required** (`Dockerfile.from-source` builds them inside Docker).
+
+### Kali Linux Rolling *(recommended: keep native `docker.io`)*
+> **Warning:** Do **not** add Docker's `docker-ce` repo with codename `kali-rolling` or mix `docker-ce` with `docker.io`.
 
 ```bash
-git --version && docker --version && docker compose version && python3 --version && df -h . && free -h
+sudo apt-get update && \
+sudo apt-get install --only-upgrade -y \
+  git python3 python3-pip python3-venv \
+  docker.io docker-compose docker-buildx \
+  curl ca-certificates jq nano openssl && \
+sudo systemctl enable --now docker
 ```
+*(If any tool above is missing on a fresh Kali install, replace `--only-upgrade` with normal `install -y`.)*
+
+### Ubuntu / Debian *(official Docker Engine repo — not for Kali)*
+
+```bash
+sudo apt-get update && \
+sudo apt-get install -y \
+  git python3 python3-pip python3-venv \
+  curl ca-certificates jq nano openssl gnupg
+
+sudo install -m 0755 -d /etc/apt/keyrings
+. /etc/os-release
+sudo curl -fsSL "https://download.docker.com/linux/${ID}/gpg" -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/${ID} ${VERSION_CODENAME} stable" | \
+  sudo tee /etc/apt/sources.list.d/docker.list >/dev/null
+sudo apt-get update && \
+sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin && \
+sudo usermod -aG docker "$USER" && \
+sudo systemctl enable --now docker
+# Log out and back in so the docker group takes effect (or run: newgrp docker)
+```
+
+### Verify versions, disk (~15 GB free) & RAM (4–8 GB; close heavy apps on 8 GB hosts)
+
+```bash
+git --version && python3 --version && pip3 --version && \
+docker --version && docker compose version && docker buildx version && \
+curl --version | head -n1 && jq --version && nano --version | head -n1 && \
+systemctl is-active docker && df -h / && free -h
+```
+
+> **Tip:** Container base images (`python:3.12-slim-bookworm`, `node:22-bookworm-slim`, `golang:1.26.3-bookworm`, `postgres:16-alpine`, `mongo:7.0.28`, `redis:7.0.11`) stay pinned for compatibility. When rebuilding later, pass `--pull` (`docker compose build --pull artex`) to pull latest patch updates safely.
 
 ---
 
@@ -113,46 +152,30 @@ Save in `nano` with **`Ctrl+O` → `Enter` → `Ctrl+X`**.
 
 ---
 
-## Step 3 — Create Persistent `data/` Folders
+## Step 3 — One-Command Full Fresh Docker Build & Setup
 
-Required so the non-root ARTEX container (`UID 10001`) can store keys, sessions, transcripts, and ScopeSentry data:
+After setting up `.env`, run **one command**:
 
 ```bash
-docker run --rm -v "$PWD/data:/data" postgres:16-alpine sh -c \
-  'mkdir -p /data/artex/traffic /data/artex/sessions /data/artex/transcripts \
-            /data/keys /data/scopesentry/files /data/scopesentry/images \
-            /data/scopesentry/uploads /data/scopesentry/mongodb /data/scopesentry/redis && \
-   chown -R 10001:10001 /data/artex /data/keys && chmod 700 /data/keys'
+./scripts/install.sh
 ```
 
----
+What `./scripts/install.sh` does automatically (safe & idempotent — never deletes data, never uses `sudo`, never prints `.env` secrets):
+1. Runs pre-flight checks (`docker`, `docker compose`, `python3`, `curl`, daemon reachability, free disk, available RAM, and required bind mounts: `skills/`, `wordlists/`, `Memory-Research-Autumn/AI-memory.md`).
+2. Checks `.env` and `ARTEX_DOCKERFILE` (auto-creates safe defaults if `.env` was skipped; auto-switches to `source-artex/Dockerfile.from-source` if `.docker-staging/` is missing).
+3. Creates persistent `./data/` folders with `UID 10001` and `chmod 700 data/keys` via `postgres:16-alpine`.
+4. Builds & starts all services enabled by `COMPOSE_PROFILES` (with automatic retry on transient PyPI/network timeouts).
+5. Waits until **every enabled container** (`artex-postgres`, `artex`, plus `artex-playwright-mcp` & `scope-sentry` when enabled) is **healthy**.
+6. Idempotently wires `browser` and `ScopeSentry` MCP servers using `POSTGRES_USER` & `POSTGRES_DB` from `.env` (preserving any existing `X-API-Key`).
+7. Prints the initial generated ScopeSentry login and runs `./scripts/ops.sh doctor && ./scripts/swarm-smoke.sh`.
 
-## Step 4 — Fresh Docker Build & Start
-
-```bash
-docker compose --profile browser --profile scopesentry up -d --build
-```
-
-What to expect:
-- **First fresh build takes ~10–20 minutes** because it builds the Next.js UI, Go backend, core security tools, and selected tool packs inside Docker.
-- **If PyPI times out** on `checkov`, `semgrep`, or `bbot`, just re-run the exact same command — finished layers are reused from Docker cache.
-- You can confirm which Dockerfile is used anytime with `./scripts/setup-env.sh --print-status`.
-
----
-
-## Step 5 — Connect MCP Servers & Verify Everything
-
-Wait until `artex` is healthy, connect both internal MCP servers, print the generated ScopeSentry login, and run the full health + smoke test:
+Optional flags:
 
 ```bash
-until [ "$(docker inspect --format '{{.State.Health.Status}}' artex 2>/dev/null)" = "healthy" ]; do sleep 2; done && \
-docker exec artex-postgres psql -U artex -d artex -c "
-UPDATE mcp_servers SET transport='http', command=NULL, args='[]'::jsonb, url='http://playwright-mcp:8931/mcp', enabled=true WHERE name='browser';
-UPDATE mcp_servers SET transport='http', url='http://scope-sentry:8082/mcp', enabled=true WHERE name='ScopeSentry';
-SELECT id, name, transport, url, enabled FROM mcp_servers ORDER BY id;
-" && \
-docker logs scope-sentry 2>&1 | grep -E "User/Password:|Plugin Key:" || true && \
-./scripts/ops.sh doctor && ./scripts/swarm-smoke.sh
+./scripts/install.sh --no-cache --pull   # zero cached layers + latest patch base layers
+./scripts/install.sh --with-cve-tools    # include optional grype + pip-audit
+./scripts/install.sh --dry-run           # preview every step safely without mutating anything
+./scripts/install.sh --help              # list all flags
 ```
 
 Expected result:
@@ -160,18 +183,20 @@ Expected result:
 - **42 skills** loaded in `/app/skills`
 - **17 Swarm specialist agents** seeded in PostgreSQL (including `cve_intel_worker` & `remediation_worker`)
 
-> **Note:** On a fresh `Dockerfile.from-source` build, seeing `[MISSING]` in `artex-toolcheck` for extra optional binaries (such as `tlsx`, `naabu`, `cdncheck`, `grype`, `pip-audit`, or `govulncheck`) is normal — the core 7 Go tools (`subfinder`, `httpx`, `dnsx`, `katana`, `ffuf`, `dalfox`, `nuclei`), apt tools, and enabled packs are installed.
+> **Notes:**
+> - **First fresh build takes ~10–20 minutes** on `Dockerfile.from-source`. If PyPI times out on `checkov`/`semgrep`/`bbot`, `install.sh` retries once automatically (or just re-run `./scripts/install.sh` — completed layers stay cached).
+> - On a fresh `Dockerfile.from-source` build, seeing `[MISSING]` in `artex-toolcheck` for extra optional binaries (such as `tlsx`, `naabu`, `cdncheck`, `grype`, `pip-audit`, or `govulncheck`) is normal — the core 7 Go tools (`subfinder`, `httpx`, `dnsx`, `katana`, `ffuf`, `dalfox`, `nuclei`), apt tools, and enabled packs are installed.
 
 ---
 
-## Step 6 — First Browser Setup (4 Quick Steps)
+## Step 4 — First Browser Setup (4 Quick Steps)
 
 1. **ARTEX Admin & LLM** — http://127.0.0.1:8787/
    - Create your admin password.
    - Open **System → LLM**: verify your `.env` provider or add a profile (Format, Base URL, Model, API key) → **Test Connection** → set as default.
 
 2. **ScopeSentry Login & API Key** — http://127.0.0.1:8082/
-   - Log in with username **`ScopeSentry`** and the generated password printed in Step 5.
+   - Log in with username **`ScopeSentry`** and the generated password printed at the end of Step 3.
    - Change the default password, then generate an API key (**`ssk_...`**).
 
 3. **Enable MCP Tools** — http://127.0.0.1:8787/system/mcp
@@ -198,20 +223,21 @@ Preserves all existing passwords, API keys, and custom edits while appending onl
 
 ### Fast local rebuild after editing Go or UI code (when `.docker-staging/` exists)
 ```bash
-./scripts/setup-env.sh --staged
 ARTEX_SKIP_NPM_CI=1 ./scripts/stage-tools.sh --with-frontend --binary-only
-docker compose --profile browser --profile scopesentry up -d --build
-./scripts/swarm-smoke.sh
+./scripts/install.sh --staged
 ```
 
 ### Clean wipe & fresh rebuild
-Run the wipe commands in [full-clean.md](full-clean.md), then repeat **Step 3 → Step 5** above (add `--no-cache` via `docker compose build --no-cache artex` only if you want zero cached Docker layers).
+Run the wipe commands in [full-clean.md](full-clean.md), then run **Step 3**:
+```bash
+./scripts/install.sh --no-cache --pull
+```
 
 ### Quick Troubleshooting
-- **`COPY .docker-staging/bin/ failed`**: run `./scripts/setup-env.sh --from-source` and repeat **Step 4**.
+- **`COPY .docker-staging/bin/ failed`**: `./scripts/install.sh` auto-switches to `Dockerfile.from-source` when `.docker-staging/` is missing; or run `./scripts/setup-env.sh --from-source` manually.
 - **`Permission denied` on `data/keys`**: expected from a non-root host shell (`chmod 700`, owned by container UID `10001`). Do not loosen permissions.
 - **Change API key later**: re-run `./scripts/setup-env.sh --interactive`, then run `docker compose --profile browser --profile scopesentry up -d artex` (no rebuild needed — restarts with updated `.env`).
-- **Force rebuild without cache**: `docker compose build --no-cache artex && docker compose --profile browser --profile scopesentry up -d`.
+- **Preview every install command without building**: `./scripts/install.sh --dry-run`.
 
 ### Related Guides
 - [Docker-Run.md](Docker-Run.md) — daily start, health check, logs, and stop
