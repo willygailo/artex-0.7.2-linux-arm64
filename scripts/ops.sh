@@ -3,8 +3,9 @@
 # Zero GitHub/GHCR upstream calls — provides verified backups and health checks.
 #
 # Usage:
-#   ./scripts/ops.sh doctor                                  # health, .env perms, Compose (incl. lab), UID, jwt.key, MCPs, UIs & validate.sh
-#   ./scripts/ops.sh backup [--no-artex-data] [--keep <N>]   # verified dump of artex-postgres, data/keys/, data/artex/, and ScopeSentry MongoDB
+#   ./scripts/ops.sh doctor                                                          # health, .env perms, Compose (incl. lab), UID, jwt.key, MCPs, UIs & validate.sh
+#   ./scripts/ops.sh backup [--no-artex-data] [--keep <N>]                           # verified dump of artex-postgres, data/keys/, data/artex/, and ScopeSentry MongoDB
+#   ./scripts/ops.sh restore <backup_dir> [--yes] [--with-keys] [--with-data] [--with-mongo]  # dry-run verify by default; pass --yes to restore
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -161,6 +162,125 @@ cmd_backup() {
   ls -lh "$dest"
 }
 
+cmd_restore() {
+  local src="" confirm=0 with_keys=0 with_data=0 with_mongo=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --yes)        confirm=1 ;;
+      --with-keys)  with_keys=1 ;;
+      --with-data)  with_data=1 ;;
+      --with-mongo) with_mongo=1 ;;
+      -h|--help)    usage; exit 0 ;;
+      -*)           err "Unknown restore option: $1"; usage; exit 2 ;;
+      *)
+        if [[ -z "$src" ]]; then
+          src="$1"
+        else
+          err "Unexpected extra argument: $1"; usage; exit 2
+        fi
+        ;;
+    esac
+    shift
+  done
+
+  [[ -n "$src" ]] || { err "restore requires <backup_dir>"; usage; exit 2; }
+  [[ -d "$src" ]] || { err "Backup directory not found: $src"; exit 1; }
+
+  local db_file="$src/artex-unified-db.sql.gz"
+  local keys_file="$src/artex-keys.tar.gz"
+  local data_file="$src/artex-data.tar.gz"
+  local mongo_file="$src/scopesentry-mongo.archive.gz"
+
+  log "Verifying backup archives in $src..."
+  local found=0
+  if [[ -f "$db_file" ]]; then
+    verify_archive "$db_file"
+    ok "Valid archive: artex-unified-db.sql.gz"
+    found=$((found + 1))
+  fi
+  if [[ "$with_keys" == "1" ]]; then
+    [[ -f "$keys_file" ]] || { err "Requested --with-keys but missing: $keys_file"; exit 1; }
+    verify_archive "$keys_file"
+    ok "Valid archive: artex-keys.tar.gz"
+    found=$((found + 1))
+  elif [[ -f "$keys_file" ]]; then
+    log "Found artex-keys.tar.gz (pass --with-keys to restore)"
+  fi
+  if [[ "$with_data" == "1" ]]; then
+    [[ -f "$data_file" ]] || { err "Requested --with-data but missing: $data_file"; exit 1; }
+    verify_archive "$data_file"
+    ok "Valid archive: artex-data.tar.gz"
+    found=$((found + 1))
+  elif [[ -f "$data_file" ]]; then
+    log "Found artex-data.tar.gz (pass --with-data to restore)"
+  fi
+  if [[ "$with_mongo" == "1" ]]; then
+    [[ -f "$mongo_file" ]] || { err "Requested --with-mongo but missing: $mongo_file"; exit 1; }
+    verify_archive "$mongo_file"
+    ok "Valid archive: scopesentry-mongo.archive.gz"
+    found=$((found + 1))
+  elif [[ -f "$mongo_file" ]]; then
+    log "Found scopesentry-mongo.archive.gz (pass --with-mongo to restore)"
+  fi
+
+  [[ "$found" -gt 0 ]] || { err "No matching archives selected/found in $src"; exit 1; }
+
+  if [[ "$confirm" != "1" ]]; then
+    warn "Dry-run complete — no data was modified. Re-run with --yes to restore selected archive(s)."
+    return 0
+  fi
+
+  need_cmd docker
+  local pg_user pg_db pg_cid helper_img mongo_cid mongo_user mongo_pass
+  pg_user="$(read_env_value "$ENV_FILE" "POSTGRES_USER")"; pg_user="${pg_user:-artex}"
+  pg_db="$(read_env_value "$ENV_FILE" "POSTGRES_DB")";     pg_db="${pg_db:-artex}"
+  pg_cid="$(docker ps -q -f name='^artex-postgres$' 2>/dev/null || true)"
+  helper_img=""
+  [[ -n "$pg_cid" ]] && helper_img="$(docker inspect --format '{{.Image}}' "$pg_cid" 2>/dev/null || echo '')"
+
+  if [[ -f "$db_file" ]]; then
+    [[ -n "$pg_cid" ]] || { err "artex-postgres must be running to restore artex-unified-db.sql.gz"; exit 1; }
+    log "Restoring artex-postgres ($pg_db)..."
+    gunzip -c "$db_file" | docker exec -i "$pg_cid" psql -v ON_ERROR_STOP=1 -U "$pg_user" -d "$pg_db"
+    ok "Restored artex-postgres ($pg_db)"
+  fi
+
+  if [[ "$with_keys" == "1" ]]; then
+    [[ -n "$helper_img" ]] || { err "artex-postgres must be running to resolve local helper image for --with-keys"; exit 1; }
+    log "Restoring data/keys/ (UID 10001, mode 700)..."
+    mkdir -p "$ROOT_DIR/data/keys"
+    docker run --rm -i -v "$ROOT_DIR/data/keys:/target" "$helper_img" \
+      sh -c 'tar -xzf - -C /target && chown -R 10001:10001 /target && chmod 700 /target' < "$keys_file"
+    ok "Restored data/keys/"
+  fi
+
+  if [[ "$with_data" == "1" ]]; then
+    [[ -n "$helper_img" ]] || { err "artex-postgres must be running to resolve local helper image for --with-data"; exit 1; }
+    log "Restoring data/artex/ (UID 10001)..."
+    mkdir -p "$ROOT_DIR/data/artex"
+    docker run --rm -i -v "$ROOT_DIR/data/artex:/target" "$helper_img" \
+      sh -c 'tar -xzf - -C /target && chown -R 10001:10001 /target' < "$data_file"
+    ok "Restored data/artex/"
+  fi
+
+  if [[ "$with_mongo" == "1" ]]; then
+    mongo_cid="$(docker ps -q -f name='^scopesentry-mongodb$' 2>/dev/null || true)"
+    mongo_user="$(read_env_value "$ENV_FILE" "MONGO_INITDB_ROOT_USERNAME")"
+    mongo_pass="$(read_env_value "$ENV_FILE" "MONGO_INITDB_ROOT_PASSWORD")"
+    [[ -n "$mongo_cid" ]] || { err "scopesentry-mongodb must be running for --with-mongo"; exit 1; }
+    [[ -n "$mongo_user" && -n "$mongo_pass" ]] || { err "ScopeSentry Mongo credentials missing in .env"; exit 1; }
+    log "Restoring scopesentry-mongodb..."
+    docker exec -i "$mongo_cid" mongorestore \
+      --username "$mongo_user" \
+      --password "$mongo_pass" \
+      --authenticationDatabase admin \
+      --drop --archive --gzip < "$mongo_file"
+    ok "Restored scopesentry-mongodb"
+  fi
+
+  ok "Restore complete. Restart affected containers (e.g., docker compose restart artex)."
+}
+
 cmd_doctor() {
   log "ARTEX Unified Doctor"
   echo "  arch: $(uname -m)"
@@ -262,12 +382,14 @@ Usage: ./scripts/ops.sh <command> [options]
 Commands:
   doctor                                Health, .env/keys perms, Compose (incl. lab), containers, UID, jwt.key, MCPs & validation check
   backup [--no-artex-data] [--keep N]   Verified local backup of artex-postgres, data/keys/, data/artex/, and ScopeSentry MongoDB
+  restore <dir> [--yes] [--with-keys] [--with-data] [--with-mongo]   Verify archives (dry-run by default); pass --yes to restore
 EOF
 }
 
 case "${1:-}" in
-  doctor) cmd_doctor ;;
-  backup) shift; cmd_backup "$@" ;;
+  doctor)  cmd_doctor ;;
+  backup)  shift; cmd_backup "$@" ;;
+  restore) shift; cmd_restore "$@" ;;
   -h|--help|"") usage ;;
   *) err "Unknown command: $1"; usage; exit 1 ;;
 esac

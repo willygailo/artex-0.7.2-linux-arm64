@@ -56,7 +56,7 @@ RUN set -eux; \
       apt-get update; \
       apt-get install -y --no-install-recommends git; \
       python3 -m venv /opt/origin-venv; \
-      /opt/origin-venv/bin/pip install --no-cache-dir \
+      /opt/origin-venv/bin/pip install --no-cache-dir --default-timeout=120 --retries 5 \
         requests dnspython colorama pyfiglet tqdm ipwhois prettytable beautifulsoup4 cryptography; \
       mkdir -p /opt/origin-tools; \
       clone_pinned() { \
@@ -86,7 +86,7 @@ ARG INCLUDE_BBOT=0
 RUN set -eux; \
     if [ "${INCLUDE_BBOT}" = "1" ]; then \
       python3 -m venv /opt/bbot; \
-      /opt/bbot/bin/pip install --no-cache-dir bbot; \
+      /opt/bbot/bin/pip install --no-cache-dir --default-timeout=120 --retries 5 bbot; \
       ln -sf /opt/bbot/bin/bbot /usr/local/bin/bbot; \
       chmod -R a+rX /opt/bbot; \
     fi
@@ -156,7 +156,7 @@ RUN set -eux; \
       verify_sha /tmp/syft.tgz "${SYFT_SHA256}"; \
       tar -xzf /tmp/syft.tgz -C /usr/local/bin syft && chmod 0755 /usr/local/bin/syft && rm -f /tmp/syft.tgz; \
       python3 -m venv /opt/semgrep; \
-      /opt/semgrep/bin/pip install --no-cache-dir semgrep; \
+      /opt/semgrep/bin/pip install --no-cache-dir --default-timeout=120 --retries 5 semgrep; \
       ln -sf /opt/semgrep/bin/semgrep /usr/local/bin/semgrep; \
       chmod -R a+rX /opt/semgrep; \
     fi

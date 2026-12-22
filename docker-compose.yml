@@ -39,6 +39,7 @@ services:
   postgres:
     image: postgres:16-alpine
     container_name: artex-postgres
+    mem_limit: ${POSTGRES_MEM_LIMIT:-1024m}
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-artex}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Please set POSTGRES_PASSWORD in .env}
@@ -68,6 +69,7 @@ services:
   artex:
     image: artex-unified:${ARTEX_VERSION:-0.3.15-unified}
     container_name: artex
+    mem_limit: ${ARTEX_MEM_LIMIT:-2048m}
     build:
       context: .
       dockerfile: source-artex/Dockerfile

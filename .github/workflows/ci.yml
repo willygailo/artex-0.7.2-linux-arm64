@@ -31,9 +31,9 @@ jobs:
           go-version-file: source-artex/go.mod
           cache-dependency-path: source-artex/go.sum
 
-      - name: Run source-artex unit tests (non-integration packages)
+      - name: Run source-artex Go tests (all packages; DB tests skip without DSN)
         working-directory: source-artex
-        run: go test ./ingest ./evidence ./db ./config ./agent ./guard ./intercept ./llmpool ./llmrec ./mcphttp ./notify ./report ./selfupdate ./sidequestion ./traffic ./cmd/...
+        run: go test ./...
 
   web-check:
     runs-on: ubuntu-latest

@@ -13,6 +13,11 @@ fi
 if [ ! -f .env ]; then
   cp .env.example .env
   sed -i "s|^COMPOSE_PROFILES=.*|COMPOSE_PROFILES=browser,scopesentry|" .env
+  sed -i "s|^INSTALL_ORIGIN_IP_TOOLS=.*|INSTALL_ORIGIN_IP_TOOLS=1|" .env
+  sed -i "s|^INCLUDE_BBOT=.*|INCLUDE_BBOT=1|" .env
+  sed -i "s|^INSTALL_SKILL_TOOLS=.*|INSTALL_SKILL_TOOLS=1|" .env
+  sed -i "s|^INSTALL_DEVSECOPS_TOOLS=.*|INSTALL_DEVSECOPS_TOOLS=1|" .env
+  sed -i "s|^INSTALL_CLOUD_IAC_TOOLS=.*|INSTALL_CLOUD_IAC_TOOLS=1|" .env
   sed -i "s|CHANGE_ME_STRONG_RANDOM_PASSWORD|$(openssl rand -hex 24)|" .env
   sed -i "s|CHANGE_ME_STRONG_MONGO_PASSWORD|$(openssl rand -hex 24)|" .env
   sed -i "s|CHANGE_ME_STRONG_REDIS_PASSWORD|$(openssl rand -hex 24)|" .env
@@ -32,8 +37,8 @@ if [ ! -x .docker-staging/artex ]; then
   ARTEX_SKIP_NPM_CI=1 ./scripts/stage-tools.sh --with-frontend --binary-only
 fi
 
-# 5) Build ARTEX image with optional tool packs and start all 6 containers
-INSTALL_SKILL_TOOLS=1 INSTALL_DEVSECOPS_TOOLS=1 INSTALL_CLOUD_IAC_TOOLS=1 docker compose build artex
+# 5) Build ARTEX image with all 59 tools and start all 6 containers
+INSTALL_ORIGIN_IP_TOOLS=1 INCLUDE_BBOT=1 INSTALL_SKILL_TOOLS=1 INSTALL_DEVSECOPS_TOOLS=1 INSTALL_CLOUD_IAC_TOOLS=1 docker compose build artex
 docker compose --profile browser --profile scopesentry up -d
 
 # 6) Wait for ARTEX healthy, then configure both MCP servers to HTTP + internal URLs
