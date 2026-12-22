@@ -59,6 +59,9 @@ pre{background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:12px;o
 		fmt.Fprintf(&b, `<section class="card"><h2><span class="badge sev-%s">%s</span>%d. %s</h2>`,
 			html.EscapeString(sev), html.EscapeString(sev), i+1, html.EscapeString(title))
 		fmt.Fprintf(&b, `<div class="meta"><strong>Status:</strong> %s`, html.EscapeString(nz(f.Status, "pending")))
+		if f.SeenCount > 1 {
+			fmt.Fprintf(&b, ` &middot; <strong>Seen:</strong> %dx`, f.SeenCount)
+		}
 		if f.VulnClass != "" {
 			fmt.Fprintf(&b, ` &middot; <strong>Category:</strong> %s`, html.EscapeString(f.VulnClass))
 		}

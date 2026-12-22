@@ -349,6 +349,11 @@ func (s *Server) agentRunSeconds(key string) int {
 		return 1200
 	}
 	a, err := s.m.pg.GetAgentByKey(key)
+	if (err != nil || a == nil || a.RunSecs <= 0) && key != "worker" {
+		if _, isSwarm := agent.LookupSwarmRole(key); isSwarm {
+			a, err = s.m.pg.GetAgentByKey("worker")
+		}
+	}
 	if err != nil || a == nil {
 		return 1200
 	}

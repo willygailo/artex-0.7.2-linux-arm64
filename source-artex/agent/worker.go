@@ -85,6 +85,9 @@ type Worker struct {
 	// maxTokensFn resolves the per-reply output cap in tokens, on the same
 	// per-run basis. nil or 0 = send no cap and let the endpoint decide.
 	maxTokensFn func() int
+	// roleProvFn optionally resolves a dedicated LLM provider for a Swarm
+	// specialist role (agents.llm_profile_id). nil return = inherit w.prov.
+	roleProvFn func(agentKey string) llm.Provider
 }
 
 // WorkerSessionID returns the stable transcript key used by a worker intent.
@@ -126,6 +129,9 @@ func (w *Worker) SetNoaEnabled(fn func() bool) { w.noaEnabledFn = fn }
 // SetMaxTokens wires a resolver for the per-reply output cap. nil/unset or 0 =
 // send no cap and let the endpoint decide. Read per run, like nonStreaming.
 func (w *Worker) SetMaxTokens(fn func() int) { w.maxTokensFn = fn }
+
+// SetRoleProviderResolver installs an optional per-specialist LLM provider lookup.
+func (w *Worker) SetRoleProviderResolver(fn func(agentKey string) llm.Provider) { w.roleProvFn = fn }
 
 func (w *Worker) maxTokens() int {
 	if w.maxTokensFn == nil {
@@ -437,8 +443,14 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	if tc.DeadlineUnix > 0 {
 		settle = wrapupSettlementForTask(agentKey, []string{"Bash"}, clamped)
 	}
+	prov := w.prov
+	if w.roleProvFn != nil && agentKey != "" && agentKey != "worker" {
+		if rp := w.roleProvFn(agentKey); rp != nil {
+			prov = rp
+		}
+	}
 	opts := agentcore.Options{
-		Provider:        w.prov,
+		Provider:        prov,
 		SystemPrompt:    system,
 		DynamicBoundary: boundary,
 		Tools:           tools,

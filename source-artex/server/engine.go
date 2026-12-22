@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
@@ -533,8 +535,9 @@ func (e *Engine) drainSteer(intentID int64) (string, bool) {
 // of running the tool. No queued message → the guard behaves exactly as before.
 // 它同时负责「空转回合」的续跑，见 Stop。
 type steerHooks struct {
-	inner harness.HookRunner
-	drain func() (string, bool)
+	inner      harness.HookRunner
+	drain      func() (string, bool)
+	scopeCheck func(cmd string) (bool, string)
 	// nudges 是本条意图已注入的空转续跑次数，上限 limit。指针:harness 持有的是
 	// steerHooks 的值拷贝，计数必须共享同一份。
 	nudges *atomic.Int64
@@ -583,6 +586,16 @@ func (h steerHooks) PreToolUse(ctx context.Context, name string, input []byte) (
 	if msg, ok := h.drain(); ok {
 		return true, "[Planner Live Steering] " + msg +
 			"\n(This is an immediate directive from the planner for this intent; this tool call was not executed. Adjust your next step accordingly. If this conflicts with your current plan, follow this directive.)", nil
+	}
+	if name == "Bash" && h.scopeCheck != nil {
+		var payload struct {
+			Command string `json:"command"`
+		}
+		if json.Unmarshal(input, &payload) == nil && payload.Command != "" {
+			if blocked, reason := h.scopeCheck(payload.Command); blocked {
+				return true, reason, nil
+			}
+		}
 	}
 	if h.inner != nil {
 		return h.inner.PreToolUse(ctx, name, input)
@@ -1012,14 +1025,43 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	workCtx = intercept.WithTaskContext(workCtx, t.ID, label, taskEmit)
 	// nudges 有意建在 model_error 重跑循环之外:空转续跑的上限是「这条意图」的总量，
 	// 重跑一轮不该把额度清零重来。
+	wTaskID, _ := strconv.ParseInt(t.ID, 10, 64)
 	hooks := steerHooks{
-		inner:  t.Guard.Hooks(),
-		drain:  func() (string, bool) { return e.drainSteer(iid) },
+		inner: t.Guard.Hooks(),
+		drain: func() (string, bool) { return e.drainSteer(iid) },
+		scopeCheck: func(cmd string) (bool, string) {
+			if e.m == nil || e.m.assets == nil {
+				return false, ""
+			}
+			blockRules, err := e.m.assets.ListAssetInterceptRules()
+			if err != nil {
+				return false, ""
+			}
+			var allowRules []db.AssetInterceptRule
+			var roe *db.TaskRoE
+			if wTaskID > 0 {
+				if tb, ta, err := e.m.assets.TaskInterceptRulesSplit(wTaskID); err == nil {
+					blockRules = append(blockRules, tb...)
+					allowRules = ta
+				}
+				if r, err := e.m.assets.GetTaskRoE(wTaskID); err == nil {
+					roe = r
+				}
+			}
+			blocked, reason, overridden := guard.CheckCommandTargets(cmd, blockRules, allowRules, roe, time.Now())
+			if overridden {
+				ref := ""
+				if roe != nil {
+					ref = roe.AuthRef
+				}
+				taskEmit(db.Activity{Kind: "note", Summary: "RoE override permitted Bash command (ref=" + ref + ")"})
+			}
+			return blocked, reason
+		},
 		nudges: &atomic.Int64{},
 		limit:  e.emptyTurnNudgeLimit(),
 		label:  label,
 	}
-	wTaskID, _ := strconv.ParseInt(t.ID, 10, 64)
 	e.BeginLLMCall(t.ID)
 	var reason harness.TerminalReason
 	var wrote agent.WriteCounts

@@ -2,7 +2,7 @@
 
 import * as React from "react";
 
-import { SaveIcon, ShieldCheckIcon } from "lucide-react";
+import { PlusIcon, SaveIcon, ShieldCheckIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { api } from "@/lib/api";
-import type { RoEProfile } from "@/lib/types";
+import type { AssetInterceptKind, AssetInterceptRule, RoEProfile } from "@/lib/types";
 
 export function RoECard({ taskId }: { taskId: string }) {
   const [client, setClient] = React.useState("");
@@ -23,6 +23,21 @@ export function RoECard({ taskId }: { taskId: string }) {
   const [notes, setNotes] = React.useState("");
   const [active, setActive] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
+
+  const [allowRules, setAllowRules] = React.useState<AssetInterceptRule[]>([]);
+  const [newKind, setNewKind] = React.useState<AssetInterceptKind>("exact_domain");
+  const [newPattern, setNewPattern] = React.useState("");
+  const [addingRule, setAddingRule] = React.useState(false);
+
+  const loadAllowRules = React.useCallback(async () => {
+    if (!taskId) return;
+    try {
+      const rules = await api.taskInterceptRules(taskId);
+      setAllowRules(rules.filter((r) => r.action === "allow"));
+    } catch {
+      // ignore transient errors
+    }
+  }, [taskId]);
 
   React.useEffect(() => {
     if (!taskId) return;
@@ -40,7 +55,39 @@ export function RoECard({ taskId }: { taskId: string }) {
       .catch(() => {
         // ignore if unavailable
       });
-  }, [taskId]);
+    void loadAllowRules();
+  }, [taskId, loadAllowRules]);
+
+  async function handleAddAllowRule() {
+    const pattern = newPattern.trim();
+    if (!pattern) return;
+    setAddingRule(true);
+    try {
+      await api.createTaskInterceptRule(taskId, {
+        enabled: true,
+        action: "allow",
+        kind: newKind,
+        pattern,
+        note: authRef ? `RoE ref: ${authRef}` : "Authorized allowlist",
+      });
+      setNewPattern("");
+      await loadAllowRules();
+      toast.success("Authorized allowlist entry added");
+    } catch (e) {
+      toast.error(`Failed to add entry: ${(e as Error).message}`);
+    } finally {
+      setAddingRule(false);
+    }
+  }
+
+  async function handleDeleteAllowRule(ruleId: number) {
+    try {
+      await api.deleteTaskInterceptRule(taskId, ruleId);
+      await loadAllowRules();
+    } catch (e) {
+      toast.error(`Failed to remove entry: ${(e as Error).message}`);
+    }
+  }
 
   async function handleSave() {
     setSaving(true);
@@ -140,6 +187,59 @@ export function RoECard({ taskId }: { taskId: string }) {
           <Button size="sm" onClick={() => void handleSave()} disabled={saving}>
             <SaveIcon className="size-3.5" /> {saving ? "Saving…" : "Save RoE"}
           </Button>
+        </div>
+
+        <div className="border-t pt-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <Label className="text-xs text-muted-foreground">
+              Authorized Exact Hosts / CIDRs (bounded allowlist overrides for .gov/.edu when RoE is active)
+            </Label>
+            <Badge variant="outline" className="tabular-nums">
+              {allowRules.length}
+            </Badge>
+          </div>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <NativeSelect
+              value={newKind}
+              onChange={(e) => setNewKind(e.target.value as AssetInterceptKind)}
+              className="sm:w-40"
+            >
+              <NativeSelectOption value="exact_domain">Exact Domain</NativeSelectOption>
+              <NativeSelectOption value="exact_ip">Exact IP</NativeSelectOption>
+              <NativeSelectOption value="exact_url">Exact URL</NativeSelectOption>
+              <NativeSelectOption value="cidr">CIDR (/24+ IPv4)</NativeSelectOption>
+            </NativeSelect>
+            <Input
+              placeholder="portal.agency.gov or 203.0.113.0/24"
+              value={newPattern}
+              onChange={(e) => setNewPattern(e.target.value)}
+            />
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => void handleAddAllowRule()}
+              disabled={addingRule || !newPattern.trim()}
+            >
+              <PlusIcon className="size-3.5" /> Add
+            </Button>
+          </div>
+          {allowRules.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {allowRules.map((rule) => (
+                <Badge key={rule.id} variant="outline" className="gap-1 font-mono text-xs">
+                  {rule.kind}: {rule.pattern}
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteAllowRule(rule.id)}
+                    aria-label={`Remove ${rule.pattern}`}
+                    className="ml-1 text-muted-foreground hover:text-destructive"
+                  >
+                    <Trash2Icon className="size-3" />
+                  </button>
+                </Badge>
+              ))}
+            </div>
+          )}
         </div>
       </CardContent>
     </Card>

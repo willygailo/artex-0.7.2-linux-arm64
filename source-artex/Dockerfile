@@ -95,13 +95,17 @@ RUN set -eux; \
 # Set INSTALL_SKILL_TOOLS=1 when network allows (checksum-verified / pinned releases).
 ARG INSTALL_SKILL_TOOLS=0
 ARG GITLEAKS_VERSION=8.24.2
+ARG GITLEAKS_SHA256=""
 ARG TRUFFLEHOG_VERSION=3.88.14
+ARG TRUFFLEHOG_SHA256=""
 ARG FEROXBUSTER_VERSION=2.11.0
+ARG FEROXBUSTER_SHA256=""
 ARG TESTSSL_COMMIT=c00bc0f4d180a168fb641d58c5f0b67e1cf198c0
 RUN set -eux; \
     if [ "${INSTALL_SKILL_TOOLS}" = "1" ]; then \
       export DEBIAN_FRONTEND=noninteractive; \
       apt-get update && apt-get install -y --no-install-recommends bsdmainutils procps; \
+      verify_sha() { f="$1"; expected="$2"; if [ -n "$expected" ]; then echo "${expected}  ${f}" | sha256sum -c -; fi; }; \
       arch="$(uname -m)"; \
       case "$arch" in \
         x86_64)  gl_arch="x64"; th_arch="amd64"; fb_arch="x86_64" ;; \
@@ -109,10 +113,13 @@ RUN set -eux; \
         *) echo "Unsupported arch: $arch" >&2; exit 1 ;; \
       esac; \
       curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_${gl_arch}.tar.gz" -o /tmp/gitleaks.tgz; \
+      verify_sha /tmp/gitleaks.tgz "${GITLEAKS_SHA256}"; \
       tar -xzf /tmp/gitleaks.tgz -C /usr/local/bin gitleaks && chmod 0755 /usr/local/bin/gitleaks && rm -f /tmp/gitleaks.tgz; \
       curl -fsSL "https://github.com/trufflesecurity/trufflehog/releases/download/v${TRUFFLEHOG_VERSION}/trufflehog_${TRUFFLEHOG_VERSION}_linux_${th_arch}.tar.gz" -o /tmp/trufflehog.tgz; \
+      verify_sha /tmp/trufflehog.tgz "${TRUFFLEHOG_SHA256}"; \
       tar -xzf /tmp/trufflehog.tgz -C /usr/local/bin trufflehog && chmod 0755 /usr/local/bin/trufflehog && rm -f /tmp/trufflehog.tgz; \
       curl -fsSL "https://github.com/epi052/feroxbuster/releases/download/v${FEROXBUSTER_VERSION}/${fb_arch}-linux-feroxbuster.zip" -o /tmp/ferox.zip; \
+      verify_sha /tmp/ferox.zip "${FEROXBUSTER_SHA256}"; \
       unzip -o /tmp/ferox.zip -d /usr/local/bin feroxbuster && chmod 0755 /usr/local/bin/feroxbuster && rm -f /tmp/ferox.zip; \
       curl -fsSL "https://raw.githubusercontent.com/drwetter/testssl.sh/${TESTSSL_COMMIT}/testssl.sh" -o /usr/local/bin/testssl.sh; \
       chmod 0755 /usr/local/bin/testssl.sh && ln -sf /usr/local/bin/testssl.sh /usr/local/bin/testssl; \

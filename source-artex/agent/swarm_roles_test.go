@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -10,10 +11,14 @@ import (
 
 func TestSwarmRolesCatalogAndNormalization(t *testing.T) {
 	roles := SwarmRoles()
-	if len(roles) != 6 {
-		t.Fatalf("expected 6 swarm roles, got %d", len(roles))
+	if len(roles) != 11 {
+		t.Fatalf("expected 11 swarm roles, got %d", len(roles))
 	}
+	keyRe := regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 	for _, r := range roles {
+		if !keyRe.MatchString(r.Key) {
+			t.Fatalf("role key %q violates PostgreSQL agents_key_check", r.Key)
+		}
 		if r.Key == "" || r.Name == "" || r.MaxConcurrent <= 0 || strings.TrimSpace(r.DefaultPrompt) == "" {
 			t.Fatalf("incomplete role definition: %+v", r)
 		}
@@ -39,8 +44,11 @@ func TestIntentRoleFallback(t *testing.T) {
 	if got := IntentRole(&db.Node{Payload: json.RawMessage(`{"summary":"scan"}`)}); got != "worker" {
 		t.Fatalf("missing role should default to worker, got %q", got)
 	}
-	if got := IntentRole(&db.Node{Payload: json.RawMessage(`{"summary":"scan","role":"nuclei-worker"}`)}); got != "nuclei-worker" {
-		t.Fatalf("expected nuclei-worker, got %q", got)
+	if got := IntentRole(&db.Node{Payload: json.RawMessage(`{"summary":"scan","role":"nuclei_worker"}`)}); got != "nuclei_worker" {
+		t.Fatalf("expected nuclei_worker, got %q", got)
+	}
+	if got := IntentRole(&db.Node{Payload: json.RawMessage(`{"summary":"scan","role":"nuclei-worker"}`)}); got != "nuclei_worker" {
+		t.Fatalf("expected legacy hyphenated role to normalize to nuclei_worker, got %q", got)
 	}
 	if got := IntentRole(&db.Node{Payload: json.RawMessage(`{"summary":"scan","role":"bogus"}`)}); got != "worker" {
 		t.Fatalf("unknown payload role should safely fall back to worker, got %q", got)
@@ -52,7 +60,7 @@ func TestPlannerSystemIncludesSwarmRoles(t *testing.T) {
 	PromptOverride = func(string) (string, bool) { return "PLANNER {{.Goal}}", true }
 	defer func() { PromptOverride = prev }()
 	got := plannerSystem("Assess example.com", "/data", "/data")
-	for _, want := range []string{"recon-worker", "service-worker", "nuclei-worker", "webapp-worker", "secrets-worker", "verifier-worker"} {
+	for _, want := range []string{"recon_worker", "service_worker", "nuclei_worker", "webapp_worker", "secrets_worker", "verifier_worker", "cms_worker", "sast_worker", "browser_worker", "cloud_worker", "osint_scope_worker"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("plannerSystem missing swarm role %q", want)
 		}

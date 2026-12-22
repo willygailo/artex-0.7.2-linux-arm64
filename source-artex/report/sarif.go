@@ -94,6 +94,7 @@ func FindingsSARIF(fs []*db.DBFinding, generatedAt time.Time) ([]byte, error) {
 				"finding_id": f.ID,
 				"severity":   nz(f.Severity, "info"),
 				"status":     nz(f.Status, "pending"),
+				"seen_count": max(1, f.SeenCount),
 				"task":       f.TaskDescription,
 				"created_at": f.CreatedAt.UTC().Format(time.RFC3339),
 			},

@@ -37,18 +37,19 @@ func roleMaxConcurrentForProfile(role, profile string) int {
 	switch profile {
 	case "conservative":
 		switch role {
-		case "recon-worker":
+		case "recon_worker":
 			return 2
-		case "service-worker", "nuclei-worker", "webapp-worker", "secrets-worker", "verifier-worker":
+		case "service_worker", "nuclei_worker", "webapp_worker", "secrets_worker", "verifier_worker",
+			"cms_worker", "sast_worker", "browser_worker", "cloud_worker", "osint_scope_worker":
 			return 1
 		}
 	case "thorough":
 		switch role {
-		case "recon-worker":
+		case "recon_worker":
 			return 5
-		case "service-worker", "nuclei-worker", "verifier-worker":
+		case "service_worker", "nuclei_worker", "verifier_worker", "cms_worker", "browser_worker", "osint_scope_worker":
 			return 2
-		case "webapp-worker", "secrets-worker":
+		case "webapp_worker", "secrets_worker", "sast_worker", "cloud_worker":
 			return 3
 		}
 	}

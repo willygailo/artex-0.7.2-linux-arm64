@@ -1,0 +1,15 @@
+# Optional lab overlay — connects `artex` to the isolated `artex-lab-internal`
+# network so Swarm workers can reach `http://artex-lab-target/` with zero
+# internet egress on the lab target.
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.lab.yml --profile lab up -d
+#
+# To also test against a local Juice Shop container on the same isolated network:
+#   docker network connect artex-lab-internal juice-shop
+
+services:
+  artex:
+    networks:
+      - artex-net
+      - artex-lab-internal

@@ -263,19 +263,26 @@ func (s *AssetStore) ListAssetInterceptRules() ([]AssetInterceptRule, error) {
 // 被拒的资产。拦截规则 = 全局 ∪ 任务级 block；允许规则 = 任务级 allow（仅本任务）。
 // 无 id 时快速返回。用全局 GetByIDs（不受任务范围过滤）以保证拦截不被 scope 削弱。
 func (s *AssetStore) CheckAssetsIntercept(taskID int64, ids []int64) ([]AssetInterceptHit, error) {
+	hits, _, err := s.CheckAssetsInterceptWithAudit(taskID, ids)
+	return hits, err
+}
+
+// CheckAssetsInterceptWithAudit evaluates task assets against global + task rules
+// and returns both blocked assets and any assets allowed via an active RoE override.
+func (s *AssetStore) CheckAssetsInterceptWithAudit(taskID int64, ids []int64) (hits []AssetInterceptHit, overridden []AssetInterceptHit, err error) {
 	if len(ids) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	blockRules, err := s.db.ListAssetInterceptRules()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var allowRules []AssetInterceptRule
 	var roe *TaskRoE
 	if taskID > 0 {
 		tb, ta, err := s.TaskInterceptRulesSplit(taskID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		blockRules = append(blockRules, tb...)
 		allowRules = ta
@@ -285,19 +292,25 @@ func (s *AssetStore) CheckAssetsIntercept(taskID int64, ids []int64) ([]AssetInt
 	}
 	// 既无拦截规则、也无启用的允许规则 → 无需判定，全部放行。
 	if len(blockRules) == 0 && !hasEnabledRule(allowRules) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	assets, err := s.GetByIDs(ids)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	now := time.Now()
-	var hits []AssetInterceptHit
 	for _, a := range assets {
 		domains, ips, urls := a.interceptCandidates()
-		if d := EvaluateAssetGateWithRoE(blockRules, allowRules, roe, now, domains, ips, urls); !d.Allowed {
+		d := EvaluateAssetGateWithRoE(blockRules, allowRules, roe, now, domains, ips, urls)
+		if !d.Allowed {
 			hits = append(hits, AssetInterceptHit{Asset: a, Reason: d.Reason})
+		} else if d.Overridden {
+			ref := ""
+			if roe != nil {
+				ref = roe.AuthRef
+			}
+			overridden = append(overridden, AssetInterceptHit{Asset: a, Reason: "Allowed by RoE override (ref=" + ref + ")"})
 		}
 	}
-	return hits, nil
+	return hits, overridden, nil
 }

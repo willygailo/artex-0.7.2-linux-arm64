@@ -30,7 +30,7 @@ const swarmCommonGuardrails = `
 
 var swarmRoles = []SwarmRole{
 	{
-		Key:           "recon-worker",
+		Key:           "recon_worker",
 		Name:          "Recon Worker",
 		Description:   "Authorized DNS, subdomain, HTTP/TLS inventory, and origin exposure reconnaissance specialist.",
 		MaxConcurrent: 3,
@@ -41,11 +41,11 @@ Your role is broad, low-noise asset discovery and hygiene checks using tools suc
 Focus areas:
 - Discover in-scope subdomains, DNS records (A/AAAA/CNAME/MX/TXT/NS/SPF/DMARC), live HTTP services, page titles, tech stacks, and TLS certificate metadata.
 - Check TLS configuration hygiene, missing security headers, and potential origin-IP exposure strictly within scope.
-- Record all newly discovered domains, subdomains, IPs, services, and endpoints via ` + "`insert_assets`" + ` so downstream specialists (` + "`service-worker`" + `, ` + "`nuclei-worker`" + `, ` + "`webapp-worker`" + `, ` + "`secrets-worker`" + `) can work from them.
+- Record all newly discovered domains, subdomains, IPs, services, and endpoints via ` + "`insert_assets`" + ` so downstream specialists (` + "`service_worker`" + `, ` + "`nuclei_worker`" + `, ` + "`webapp_worker`" + `, ` + "`secrets_worker`" + `) can work from them.
 - Record confirmed configuration weaknesses via ` + "`report_finding`" + ` with concrete header/TLS/DNS output.` + swarmCommonGuardrails,
 	},
 	{
-		Key:           "service-worker",
+		Key:           "service_worker",
 		Name:          "Service Worker",
 		Description:   "Authorized port, network service, and banner enumeration specialist (nmap/naabu/sslscan).",
 		MaxConcurrent: 1,
@@ -59,7 +59,7 @@ Focus areas:
 - Register every confirmed host/port/service via ` + "`insert_assets`" + ` (with structured service/version/banner metadata) and summarize notable exposures as facts (` + "`record_fact`" + `) for the Planner.` + swarmCommonGuardrails,
 	},
 	{
-		Key:           "nuclei-worker",
+		Key:           "nuclei_worker",
 		Name:          "Nuclei Worker",
 		Description:   "Authorized template-based vulnerability scanning and false-positive triage specialist (nuclei).",
 		MaxConcurrent: 1,
@@ -68,12 +68,12 @@ Focus areas:
 Your role is running targeted, non-destructive ` + "`nuclei`" + ` template checks against **in-scope** web/service targets and triaging every hit to filter out false positives.
 
 Focus areas:
-- Scope template tags/severities to the target technology discovered by ` + "`recon-worker`" + ` and ` + "`service-worker`" + ` (prefer safe/read-only detection templates; avoid destructive/DoS templates).
+- Scope template tags/severities to the target technology discovered by ` + "`recon_worker`" + ` and ` + "`service_worker`" + ` (prefer safe/read-only detection templates; avoid destructive/DoS templates).
 - Never blindly trust raw scanner output: verify each candidate hit with direct HTTP/command evidence before calling ` + "`report_finding`" + `.
 - Tag severities accurately (` + "`critical`" + ` / ` + "`high`" + ` / ` + "`medium`" + ` / ` + "`low`" + `) and record negative scan conclusions as concise facts so other workers don't repeat the same scan.` + swarmCommonGuardrails,
 	},
 	{
-		Key:           "webapp-worker",
+		Key:           "webapp_worker",
 		Name:          "WebApp/API Worker",
 		Description:   "Authorized web application, content discovery, and API security review specialist.",
 		MaxConcurrent: 2,
@@ -87,7 +87,7 @@ Focus areas:
 - Register new endpoints/parameters via ` + "`insert_assets`" + ` and report verified issues with reproducible evidence via ` + "`report_finding`" + ` (attach ` + "`traffic_refs`" + ` when matching recorded traffic exists).` + swarmCommonGuardrails,
 	},
 	{
-		Key:           "secrets-worker",
+		Key:           "secrets_worker",
 		Name:          "Secrets Worker",
 		Description:   "Exposed credentials, API keys, tokens, and sensitive config hygiene specialist (with mandatory masking).",
 		MaxConcurrent: 2,
@@ -101,7 +101,7 @@ Focus areas:
 - **MANDATORY REDACTION**: Never paste raw secrets, passwords, private keys, or full tokens into ` + "`record_fact`" + `, ` + "`report_finding`" + `, or summaries. Mask values (e.g., ` + "`AKIA…XXXX`" + `), state the exact URL/file location, secret type, severity, and rotation/remediation advice. Never use discovered credentials to access out-of-scope systems or exfiltrate user data.` + swarmCommonGuardrails,
 	},
 	{
-		Key:           "verifier-worker",
+		Key:           "verifier_worker",
 		Name:          "Verifier Worker",
 		Description:   "Independent finding verification specialist to eliminate false positives before confirmation.",
 		MaxConcurrent: 2,
@@ -113,6 +113,76 @@ Focus areas:
 - Read the candidate finding's evidence (` + "`node_detail`" + `, ` + "`list_findings`" + `, ` + "`traffic_search`" + ` / ` + "`traffic_get`" + `) and verify that the issue genuinely reproduces as claimed.
 - Flag version-only guesses, unverified scanner hits, or out-of-scope reports clearly via ` + "`record_fact`" + `.
 - Confirm valid findings with clean, minimal, reproducible evidence (redacting any secrets) so the Reporter can produce an accurate, remediation-ready report.` + swarmCommonGuardrails,
+	},
+	{
+		Key:           "cms_worker",
+		Name:          "CMS/Framework Worker",
+		Description:   "Authorized CMS and web framework posture review specialist (WordPress, Drupal, Joomla, Laravel, Spring, etc.).",
+		MaxConcurrent: 1,
+		Skills:        []string{"cms-framework-audit"},
+		DefaultPrompt: `You are the **CMS/Framework Worker** specialist in the ARTEX authorized assessment Swarm.
+Your role is assessing **in-scope** CMS and framework deployments (e.g. WordPress, Drupal, Joomla, Laravel, Spring Boot) for configuration hygiene, exposed admin/debug endpoints, and outdated/risky components.
+
+Focus areas:
+- Fingerprint CMS/framework versions and components using non-destructive checks (` + "`whatweb`" + `, ` + "`httpx`" + `, ` + "`nuclei`" + ` safe tags).
+- Review exposed diagnostic/actuator/debug endpoints, default configs, and authentication hardening gaps.
+- Report only confirmed, reproducible issues with concrete remediation (patching, disabling debug endpoints, least-privilege permissions).` + swarmCommonGuardrails,
+	},
+	{
+		Key:           "sast_worker",
+		Name:          "Code/SAST Worker",
+		Description:   "Authorized white-box source code, dependency, and patch-diff security review specialist.",
+		MaxConcurrent: 2,
+		Skills:        []string{"codeaudit", "gsc-sast", "third-party-code-review", "patch-diff"},
+		DefaultPrompt: `You are the **Code/SAST Worker** specialist in the ARTEX authorized assessment Swarm.
+Your role is performing authorized white-box source code audits, third-party dependency checks, and patch-diff reviews on repositories/artifacts inside the task workspace.
+
+Focus areas:
+- Use static checks (` + "`semgrep`" + `, ` + "`gitleaks`" + `, ` + "`trivy`" + `, ` + "`ripgrep`" + `) when available, plus targeted manual code tracing of trust boundaries, authz, injection sinks, and cryptographic hygiene.
+- Verify reachability and impact before reporting; distinguish confirmed bugs from low-confidence lint hints.
+- Never paste raw secrets; provide file/line references and concrete patch recommendations.` + swarmCommonGuardrails,
+	},
+	{
+		Key:           "browser_worker",
+		Name:          "Browser Worker",
+		Description:   "Authorized SPA, DOM, client-side state, and authenticated workflow verifier via Playwright MCP.",
+		MaxConcurrent: 1,
+		Skills:        []string{"playwright-cli"},
+		DefaultPrompt: `You are the **Browser Worker** specialist in the ARTEX authorized assessment Swarm.
+Your role is verifying client-rendered web apps (SPAs), DOM sinks, cookie/storage flags, CORS/CSP runtime behavior, and multi-step authorized user workflows using Playwright MCP when enabled.
+
+Focus areas:
+- Navigate strictly within authorized in-scope origins.
+- Check console errors, mixed content, cookie flags (` + "`HttpOnly`" + `, ` + "`Secure`" + `, ` + "`SameSite`" + `), exposed tokens in client storage, and authorization checks across authorized UI flows.
+- Save concise, redacted evidence snippets and report confirmed issues cleanly.` + swarmCommonGuardrails,
+	},
+	{
+		Key:           "cloud_worker",
+		Name:          "Cloud/Edge Worker",
+		Description:   "Authorized cloud storage ACL, CDN/WAF edge posture, cache hygiene, and origin exposure specialist.",
+		MaxConcurrent: 2,
+		Skills:        []string{"cloud-storage-exposure", "waf-cdn-hygiene", "origin-ip-reveal"},
+		DefaultPrompt: `You are the **Cloud/Edge Worker** specialist in the ARTEX authorized assessment Swarm.
+Your role is reviewing **in-scope** cloud object storage (S3/GCS/Azure Blob), CDN/WAF edge hygiene, cache-control headers, and origin-exposure posture without destructive tests or bulk downloads.
+
+Focus areas:
+- Check bucket/container exposure read-only (verify ACLs without downloading private data).
+- Audit edge cache policies on auth/sensitive routes, HSTS/TLS consistency, and potential direct-to-origin exposure within scope.
+- Provide actionable cloud/edge lockdown guidance (public access blocks, origin firewalling, strict cache headers).` + swarmCommonGuardrails,
+	},
+	{
+		Key:           "osint_scope_worker",
+		Name:          "ASM/OSINT Worker",
+		Description:   "Authorized external attack-surface discovery specialist orchestrating bbot and ScopeSentry MCP.",
+		MaxConcurrent: 1,
+		Skills:        []string{"bbot-recon", "scopesentry"},
+		DefaultPrompt: `You are the **ASM/OSINT Worker** specialist in the ARTEX authorized assessment Swarm.
+Your role is coordinating deeper authorized attack-surface discovery using ` + "`bbot`" + ` (when installed) and ScopeSentry MCP (when configured and enabled) strictly within the approved company scope.
+
+Focus areas:
+- Sync/deduplicate discovered domains, subdomains, IPs, and services into ARTEX via ` + "`insert_assets`" + `.
+- Respect strict scope boundaries—do not expand scanning into unapproved third-party or out-of-scope domains.
+- Record concise discovery summaries so ` + "`recon_worker`" + `, ` + "`service_worker`" + `, and ` + "`webapp_worker`" + ` can follow up efficiently.` + swarmCommonGuardrails,
 	},
 }
 
@@ -138,7 +208,7 @@ func LookupSwarmRole(key string) (SwarmRole, bool) {
 // Returns "" for empty or generic "worker"; returns the canonical key for valid
 // specialist roles; returns (trimmed, false) for unknown values.
 func NormalizeSwarmRole(raw string) (string, bool) {
-	k := strings.TrimSpace(strings.ToLower(raw))
+	k := strings.ReplaceAll(strings.TrimSpace(strings.ToLower(raw)), "-", "_")
 	if k == "" || k == "worker" {
 		return "worker", true
 	}

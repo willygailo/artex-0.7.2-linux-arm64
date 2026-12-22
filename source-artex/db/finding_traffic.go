@@ -332,9 +332,11 @@ type RecordFindingInput struct {
 }
 
 type RecordedFinding struct {
-	FindingID int64           `json:"finding_id,string"`
-	NodeID    int64           `json:"finding_node_id,string"`
-	Traffic   *FindingTraffic `json:"traffic"`
+	FindingID    int64           `json:"finding_id,string"`
+	NodeID       int64           `json:"finding_node_id,string"`
+	Traffic      *FindingTraffic `json:"traffic"`
+	Deduplicated bool            `json:"deduplicated,omitempty"`
+	SeenCount    int             `json:"seen_count,omitempty"`
 }
 
 // ctx 由调用方传入本次事务所用的上下文（而非在内部取 context.Background）：
@@ -361,8 +363,67 @@ func RecordFindingTx(ctx context.Context, tx *sql.Tx, in RecordFindingInput, pre
 			return nil, errors.New("intent_id must belong to this task (linked task intents are read-only)")
 		}
 	}
+	assets := in.AssetIDs
+	if assets == nil {
+		assets = []int64{}
+	}
+	raw, _ := json.Marshal(assets)
+	fpTarget := strings.TrimSpace(in.Name)
+	if len(assets) > 0 {
+		idsCopy := append([]int64(nil), assets...)
+		// Canonicalize sorted asset IDs with vulnclass so concurrent workers reporting
+		// the same bug on the same asset(s) merge cleanly instead of duplicating.
+		parts := make([]string, 0, len(idsCopy))
+		for _, id := range idsCopy {
+			parts = append(parts, fmt.Sprint(id))
+		}
+		fpTarget = strings.Join(parts, ",") + "|" + fpTarget
+	}
+	fp := ""
+	if in.TaskID > 0 && (strings.TrimSpace(in.VulnClass) != "" || strings.TrimSpace(in.Name) != "") {
+		fp = FindingFingerprint(fpTarget, in.VulnClass, "")
+	}
+	out := &RecordedFinding{SeenCount: 1}
+	// Deduplicate inside the same task when a matching fingerprint already exists.
+	if fp != "" {
+		var existID int64
+		var existNode sql.NullInt64
+		var existSev, existEv string
+		var existCount int
+		err := tx.QueryRow(`SELECT id, node_id, severity, evidence, COALESCE(seen_count, 1) FROM findings WHERE task_id=$1 AND fingerprint=$2 ORDER BY id ASC LIMIT 1`, in.TaskID, fp).
+			Scan(&existID, &existNode, &existSev, &existEv, &existCount)
+		if err == nil && existID > 0 {
+			newSev := existSev
+			if SeverityRank(in.Severity) > SeverityRank(existSev) {
+				newSev = in.Severity
+			}
+			newEv := existEv
+			trimmedEv := strings.TrimSpace(in.Evidence)
+			if trimmedEv != "" && !strings.Contains(existEv, trimmedEv) {
+				if strings.TrimSpace(newEv) != "" {
+					newEv = newEv + "\n\n---\nAdditional evidence (" + in.Worker + "):\n" + trimmedEv
+				} else {
+					newEv = trimmedEv
+				}
+			}
+			newCount := existCount + 1
+			if _, err := tx.Exec(`UPDATE findings SET severity=$2, evidence=$3, seen_count=$4 WHERE id=$1`, existID, newSev, newEv, newCount); err != nil {
+				return nil, err
+			}
+			if err := AddFindingTrafficTx(tx, existID, prepared); err != nil {
+				return nil, err
+			}
+			out.FindingID = existID
+			if existNode.Valid {
+				out.NodeID = existNode.Int64
+			}
+			out.Deduplicated = true
+			out.SeenCount = newCount
+			out.Traffic, err = FindingTrafficTx(tx, out.FindingID)
+			return out, err
+		}
+	}
 	payload, _ := json.Marshal(map[string]any{"vulnclass": in.VulnClass, "name": in.Name, "severity": in.Severity, "summary": in.Summary, "evidence": map[string]any{"by": in.Worker, "poc": in.Evidence}})
-	out := &RecordedFinding{}
 	if err := tx.QueryRow(`INSERT INTO exploration_nodes(exploration_id,kind,payload,priority,state,origin)
 VALUES($1,'finding',$2,9,'confirmed',$3) RETURNING id`, in.ExplorationID, string(payload), in.Worker).Scan(&out.NodeID); err != nil {
 		return nil, err
@@ -377,13 +438,8 @@ VALUES($1,'finding',$2,9,'confirmed',$3) RETURNING id`, in.ExplorationID, string
 			return nil, err
 		}
 	}
-	assets := in.AssetIDs
-	if assets == nil {
-		assets = []int64{}
-	}
-	raw, _ := json.Marshal(assets)
-	if err := tx.QueryRow(`INSERT INTO findings(task_id,node_id,vulnclass,name,severity,summary,evidence,worker,asset_ids)
-VALUES(NULLIF($1,0),$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, in.TaskID, out.NodeID, in.VulnClass, in.Name, in.Severity, in.Summary, in.Evidence, in.Worker, string(raw)).Scan(&out.FindingID); err != nil {
+	if err := tx.QueryRow(`INSERT INTO findings(task_id,node_id,vulnclass,name,severity,summary,evidence,worker,asset_ids,fingerprint,seen_count)
+VALUES(NULLIF($1,0),$2,$3,$4,$5,$6,$7,$8,$9,$10,1) RETURNING id`, in.TaskID, out.NodeID, in.VulnClass, in.Name, in.Severity, in.Summary, in.Evidence, in.Worker, string(raw), fp).Scan(&out.FindingID); err != nil {
 		return nil, err
 	}
 	// 在**同一事务**里登记一条推送事件：提交即保证「漏洞落库」与「推送任务存在」

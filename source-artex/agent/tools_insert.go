@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Autumn-27/artex/db"
 	actool "github.com/Autumn-27/norma/tool"
@@ -231,22 +232,39 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 			// 拦截规则 = 全局 ∪ 任务级 block；允许规则 = 任务级 allow。
 			blockRules, _ := t.as.ListAssetInterceptRules()
 			var allowRules []db.AssetInterceptRule
+			var roe *db.TaskRoE
 			if t.taskID > 0 {
 				if tb, ta, err := t.as.TaskInterceptRulesSplit(t.taskID); err == nil {
 					blockRules = append(blockRules, tb...)
 					allowRules = ta
 				}
+				if r, err := t.as.GetTaskRoE(t.taskID); err == nil {
+					roe = r
+				}
 			}
+			now := time.Now()
 
 			for i, item := range a.Assets {
 				// 资产闸门：先拦截后允许，被拒的资产禁止插入（跳过 Upsert 及后续副作用）。
 				domains, ips, urls := assetInterceptCandidates(item)
-				if d := db.EvaluateAssetGate(blockRules, allowRules, domains, ips, urls); !d.Allowed {
+				d := db.EvaluateAssetGateWithRoE(blockRules, allowRules, roe, now, domains, ips, urls)
+				if !d.Allowed {
 					errs = append(errs, errEntry{
 						Index: i,
 						Error: fmt.Sprintf("asset %s %s; insertion blocked", assetInputLabel(item), d.Reason),
 					})
 					continue
+				}
+				if d.Overridden && t.ts != nil {
+					ref := ""
+					if roe != nil {
+						ref = roe.AuthRef
+					}
+					_, _ = t.ts.AppendActivity(db.Activity{
+						Worker:  t.worker,
+						Kind:    "note",
+						Summary: fmt.Sprintf("RoE override permitted asset %s (ref=%s)", assetInputLabel(item), ref),
+					})
 				}
 
 				typ := strings.TrimSpace(item.Type)

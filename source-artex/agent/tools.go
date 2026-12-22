@@ -1052,9 +1052,18 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 	anchors := pidList(it.AssetIDs)
 	// 资产拦截：意图绑定的资产若命中系统资产拦截规则，则禁止下发该意图。
 	if t.as != nil && len(anchors) > 0 {
-		hits, err := t.as.CheckAssetsIntercept(t.taskID, anchors)
+		hits, overridden, err := t.as.CheckAssetsInterceptWithAudit(t.taskID, anchors)
 		if err != nil {
 			return 0, fmt.Errorf("asset intercept check failed: %w", err)
+		}
+		if len(overridden) > 0 && t.ts != nil {
+			for _, ov := range overridden {
+				_, _ = t.ts.AppendActivity(db.Activity{
+					Worker:  t.worker,
+					Kind:    "note",
+					Summary: "RoE override permitted intent asset: " + ov.Describe(),
+				})
+			}
 		}
 		if len(hits) > 0 {
 			var b strings.Builder
@@ -1067,7 +1076,7 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 	}
 	role, ok := NormalizeSwarmRole(it.Role)
 	if !ok {
-		return 0, fmt.Errorf("unknown swarm role %q: valid roles are recon-worker, service-worker, nuclei-worker, webapp-worker, secrets-worker, verifier-worker, or worker", it.Role)
+		return 0, fmt.Errorf("unknown swarm role %q: valid roles are recon_worker, service_worker, nuclei_worker, webapp_worker, secrets_worker, verifier_worker, cms_worker, sast_worker, browser_worker, cloud_worker, osint_scope_worker, or worker", it.Role)
 	}
 	payload := map[string]any{"summary": it.Summary}
 	if role != "" && role != "worker" {
@@ -1105,7 +1114,7 @@ func (t *ToolSet) addIntent() actool.CoreTool {
 			"asset_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Target asset id(s) to test/attack for this direction (**pass whenever possible**, 0/1/multiple; these are asset ids returned by list_assets, not exploration node ids): which assets (sites/endpoints/parameters/hosts, etc.) this exploration direction targets. Whenever the direction focuses on specific assets, be sure to include them — this is the structured marker of which targets this exploration hits, used for coverage deduplication and linking intents into the asset chain. Leave empty only for purely global reconnaissance with no specific target asset."},
 			"parent_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Upstream anchor id(s) (optional, 0/1/multiple): which confirmed fact/finding node(s) this direction derives from. **Only existing fact/finding node ids are allowed — never intents/goals/hints** — intents must be anchored in confirmed knowledge (discovery-driven, not ungrounded planning). Pass multiple when several facts combine into a new intent; leave empty for top-level new reconnaissance directions (automatically linked to the task's origin fact)."},
 			"priority":   intp("Priority 0-10, default 5"),
-			"role":       map[string]any{"type": "string", "description": "Optional Swarm specialist worker role (defaults to generic 'worker').", "enum": []string{"worker", "recon-worker", "service-worker", "nuclei-worker", "webapp-worker", "secrets-worker", "verifier-worker"}},
+			"role":       map[string]any{"type": "string", "description": "Optional Swarm specialist worker role (defaults to generic 'worker').", "enum": []string{"worker", "recon_worker", "service_worker", "nuclei_worker", "webapp_worker", "secrets_worker", "verifier_worker", "cms_worker", "sast_worker", "browser_worker", "cloud_worker", "osint_scope_worker"}},
 		}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {

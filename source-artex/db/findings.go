@@ -32,6 +32,8 @@ type DBFinding struct {
 	AssetIDs        []int64
 	Status          string
 	Report          string // 详细报告(Markdown);仅 GetFinding 填充,列表查询不带
+	Fingerprint     string
+	SeenCount       int
 	CreatedAt       time.Time
 	TaskDescription string // populated via LEFT JOIN on tasks
 }
@@ -66,6 +68,22 @@ const (
 	SeverityMedium   = "medium"   // 中
 	SeverityLow      = "low"      // 低
 )
+
+// SeverityRank returns an ordinal for severity comparison (higher = more severe).
+func SeverityRank(s string) int {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case SeverityCritical:
+		return 4
+	case SeverityHigh:
+		return 3
+	case SeverityMedium:
+		return 2
+	case SeverityLow:
+		return 1
+	default:
+		return 0
+	}
+}
 
 // ValidSeverity reports whether s is a known severity level.
 func ValidSeverity(s string) bool {
