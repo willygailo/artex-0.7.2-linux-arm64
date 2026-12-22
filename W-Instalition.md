@@ -151,7 +151,7 @@ docker exec artex curl -sS --max-time 5 -X POST http://playwright-mcp:8931/mcp \
 1. Go to **System → Agents** to verify all **15 Swarm specialist workers** are seeded (`recon_worker`, `service_worker`, `nuclei_worker`, `webapp_worker`, `secrets_worker`, `verifier_worker`, `cms_worker`, `sast_worker`, `browser_worker`, `cloud_worker`, `osint_scope_worker`, `auth_sso_worker`, `iac_k8s_worker`, `realtime_api_worker`, `purple_team_worker`). Optionally assign a dedicated LLM profile per role (defaults to the `Worker` / task LLM when unset).
 2. Create a task with your **explicitly authorized** target scope and goal (standard TLDs such as `.ph`, `.io`, and `.com` are allowed by default).
    - For explicitly contracted **`.gov` / `.edu`** targets, open **Task Detail → Overview → Authorization & RoE**, enter Client, Authorization / Ticket Ref, Approver, Expiration Date, Engagement Profile (`Conservative` / `Standard` / `Thorough-Authorized`), and add exact host/IP/URL or bounded CIDR (`/24+` IPv4, `/64+` IPv6) allowlist entries. All overrides are audit-logged.
-3. Optional: open [prompt.md](prompt.md) and copy **Template `#27` (Full-Autonomous Master Prompt)** — replace the placeholders with your authorized target and exclusions.
+3. Optional: open [Prompt.md](Prompt.md), replace `{'URL/IP/DOMAIN'}` with your authorized target, and paste the one-shot Wave 0–6 autonomous Swarm prompt into the task Goal.
 4. Monitor live progress in the **Swarm Specialists** card on **Task Detail → Overview**, and export redacted reports from **Findings → Export** (**Markdown**, **Markdown ZIP**, **CSV**, **JSON**, **SARIF 2.1.0**, or **HTML Executive Report**).
 
 ### Common Gotchas & Quick Fixes

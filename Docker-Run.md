@@ -228,5 +228,5 @@ Keep `.env` restricted (`chmod 600 .env`). Run `docker compose up -d` after chan
 ---
 
 > **First-time setup?** See [W-Instalition.md](W-Instalition.md).  
-> **Assessment prompts (`#27` master + `#28`–`#40` specialist skills):** See [prompt.md](prompt.md).  
+> **One-shot autonomous assessment prompt (`{'URL/IP/DOMAIN'}`):** See [Prompt.md](Prompt.md).  
 > *(Legacy prebuilt `v0.7.2` GHCR files remain archived in `artex-docker/` and `scopesentry-docker/` — not used by the unified stack above.)*
