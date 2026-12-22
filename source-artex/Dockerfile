@@ -189,7 +189,7 @@ RUN set -eux; \
       verify_sha /tmp/websocat "${WEBSOCAT_SHA256}"; \
       install -m 0755 /tmp/websocat /usr/local/bin/websocat && rm -f /tmp/websocat; \
       python3 -m venv /opt/checkov; \
-      /opt/checkov/bin/pip install --no-cache-dir checkov; \
+      /opt/checkov/bin/pip install --no-cache-dir --default-timeout=120 --retries 5 checkov; \
       ln -sf /opt/checkov/bin/checkov /usr/local/bin/checkov; \
       chmod -R a+rX /opt/checkov; \
     fi
