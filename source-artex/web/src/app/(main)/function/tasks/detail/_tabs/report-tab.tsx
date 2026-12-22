@@ -77,10 +77,11 @@ export function ReportTab({ taskId }: { taskId: string }) {
     };
   }, [taskId]);
 
-  async function handleGenerate() {
+  async function handleGenerate(overrideKind?: string) {
     setGenerating(true);
     try {
       const snap = await api.generateTaskReport(taskId, {
+        kind: overrideKind,
         title: customTitle.trim() || undefined,
         include_unverified: includeUnverified,
       });
@@ -130,9 +131,14 @@ export function ReportTab({ taskId }: { taskId: string }) {
               confirmed finding includes Proof Grade, SHA-256 hash, reproduction steps, hardening snippet, and retest command.
             </CardDescription>
           </div>
-          <Button size="sm" onClick={() => void handleGenerate()} disabled={generating}>
-            <FilePlus2Icon className="size-3.5" /> {generating ? "Generating…" : "Generate Report Now"}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" onClick={() => void handleGenerate("cve_final")} disabled={generating}>
+              <ShieldCheckIcon className="size-3.5" /> Final CVE Report
+            </Button>
+            <Button size="sm" onClick={() => void handleGenerate()} disabled={generating}>
+              <FilePlus2Icon className="size-3.5" /> {generating ? "Generating…" : "Generate Report Now"}
+            </Button>
+          </div>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -183,6 +189,8 @@ export function ReportTab({ taskId }: { taskId: string }) {
                       <span>· Proof Strong:{snap.counts.strong_proof} Mod:{snap.counts.moderate_proof}</span>
                       {snap.counts.unverified_leads > 0 ? <span>· Leads:{snap.counts.unverified_leads}</span> : null}
                       <span>· Hardening: {snap.hardening_score}/100</span>
+                      {(snap.counts.kev_count ?? 0) > 0 ? <span className="text-rose-500 font-medium">· KEV:{snap.counts.kev_count}</span> : null}
+                      {(snap.counts.p0_count ?? 0) > 0 ? <span>· P0:{snap.counts.p0_count}</span> : null}
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">

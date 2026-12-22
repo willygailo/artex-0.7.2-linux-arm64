@@ -38,7 +38,7 @@ GROUP BY 1, 2, 3`, s.expID)
 	return out, rows.Err()
 }
 
-// ListUnverifiedHighFindings returns critical/high findings in taskID that have not yet been verified.
+// ListUnverifiedHighFindings returns critical/high, KEV, or Autumn P0/P1 findings in taskID that have not yet been verified.
 func (d *DB) ListUnverifiedHighFindings(taskID int64) ([]*DBFinding, error) {
 	if d == nil || taskID <= 0 {
 		return nil, nil
@@ -48,9 +48,9 @@ func (d *DB) ListUnverifiedHighFindings(taskID int64) ([]*DBFinding, error) {
 		FROM findings f
 		LEFT JOIN tasks t ON f.task_id = t.id
 		WHERE f.task_id = $1
-		  AND LOWER(f.severity) IN ('critical', 'high')
+		  AND (LOWER(f.severity) IN ('critical', 'high') OR f.is_kev = true OR f.autumn_priority_tier IN ('P0', 'P1'))
 		  AND COALESCE(NULLIF(f.verification_state, ''), 'unverified') = 'unverified'
-		ORDER BY f.id DESC
+		ORDER BY f.is_kev DESC, f.autumn_risk_score DESC, f.id DESC
 		LIMIT 20`, taskID)
 	if err != nil {
 		return nil, err

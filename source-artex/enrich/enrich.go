@@ -240,11 +240,19 @@ func (e *Engine) doHTTP(id int64, rawURL string) {
 	statusCode := resp.StatusCode
 	bodyLen := int64(len(body))
 	title := extractTitle(body)
+	var techs []string
+	if srv := strings.TrimSpace(resp.Header.Get("Server")); srv != "" {
+		techs = append(techs, srv)
+	}
+	if xpb := strings.TrimSpace(resp.Header.Get("X-Powered-By")); xpb != "" {
+		techs = append(techs, xpb)
+	}
 	_, _ = e.as.UpsertHTTPService(db.UpsertHTTPServiceReq{
 		URL:           rawURL,
 		StatusCode:    &statusCode,
 		ContentLength: &bodyLen,
 		PageTitle:     title,
+		Technologies:  techs,
 	})
 }
 

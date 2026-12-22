@@ -30,9 +30,45 @@ var SupportedFormats = []string{
 	"dnsx-jsonl",
 	"trivy-json",
 	"syft-cyclonedx",
+	"spdx-json",
+	"osv-scanner-json",
+	"grype-json",
+	"npm-audit-json",
+	"pip-audit-json",
+	"composer-audit-json",
+	"govulncheck-json",
+	"checkov-json",
 	"gitleaks-json",
 	"semgrep-json",
 	"sarif",
+}
+
+// ComponentCandidate is a normalized software/OS/library/container/firmware item
+// extracted from SBOMs or scan outputs (features 04, 15-17, 85-99).
+type ComponentCandidate struct {
+	Ecosystem string `json:"ecosystem"`
+	Name      string `json:"name"`
+	Version   string `json:"version"`
+	PURL      string `json:"purl,omitempty"`
+	CPE       string `json:"cpe,omitempty"`
+	PkgType   string `json:"pkg_type,omitempty"`
+	License   string `json:"license,omitempty"`
+}
+
+// CVECandidate captures structured vulnerability intel extracted by scanners.
+type CVECandidate struct {
+	ID               string   `json:"id"`
+	PkgName          string   `json:"pkg_name,omitempty"`
+	Ecosystem        string   `json:"ecosystem,omitempty"`
+	InstalledVersion string   `json:"installed_version,omitempty"`
+	FixedVersion     string   `json:"fixed_version,omitempty"`
+	Severity         string   `json:"severity,omitempty"`
+	CVSSScore        float64  `json:"cvss_score,omitempty"`
+	CVSSVector       string   `json:"cvss_vector,omitempty"`
+	CWEIDs           []string `json:"cwe_ids,omitempty"`
+	PrimaryURL       string   `json:"primary_url,omitempty"`
+	Target           string   `json:"target,omitempty"`
+	Title            string   `json:"title,omitempty"`
 }
 
 // AssetCandidate is a normalized asset extracted from scanner output, ready to be
@@ -62,14 +98,16 @@ type FactCandidate struct {
 
 // Result summarizes parsed scanner output without returning bulky raw JSON dumps.
 type Result struct {
-	Format      string           `json:"format"`
-	Path        string           `json:"path"`
-	TotalItems  int              `json:"total_items"`
-	Assets      []AssetCandidate `json:"assets"`
-	Facts       []FactCandidate  `json:"facts"`
-	Stats       map[string]int   `json:"stats"`
-	Truncated   bool             `json:"truncated,omitempty"`
-	Warnings    []string         `json:"warnings,omitempty"`
+	Format      string               `json:"format"`
+	Path        string               `json:"path"`
+	TotalItems  int                  `json:"total_items"`
+	Assets      []AssetCandidate     `json:"assets"`
+	Components  []ComponentCandidate `json:"components,omitempty"`
+	CVEs        []CVECandidate       `json:"cves,omitempty"`
+	Facts       []FactCandidate      `json:"facts"`
+	Stats       map[string]int       `json:"stats"`
+	Truncated   bool                 `json:"truncated,omitempty"`
+	Warnings    []string             `json:"warnings,omitempty"`
 }
 
 // Options tunes parser bounds.
@@ -225,6 +263,22 @@ func ParseBytes(format, displayPath string, data []byte, opts Options) (*Result,
 		err = parseTrivyJSON(data, res, opts)
 	case "syft-cyclonedx":
 		err = parseSyftCycloneDX(data, res, opts)
+	case "spdx-json":
+		err = parseSPDXJSON(data, res, opts)
+	case "osv-scanner-json":
+		err = parseOSVScannerJSON(data, res, opts)
+	case "grype-json":
+		err = parseGrypeJSON(data, res, opts)
+	case "npm-audit-json":
+		err = parseNPMAuditJSON(data, res, opts)
+	case "pip-audit-json":
+		err = parsePipAuditJSON(data, res, opts)
+	case "composer-audit-json":
+		err = parseComposerAuditJSON(data, res, opts)
+	case "govulncheck-json":
+		err = parseGoVulnCheckJSON(data, res, opts)
+	case "checkov-json":
+		err = parseCheckovJSON(data, res, opts)
 	case "gitleaks-json":
 		err = parseGitleaksJSON(data, res, opts)
 	case "semgrep-json":
@@ -459,11 +513,18 @@ func parseNmapXML(data []byte, res *Result, opts Options) error {
 					State string `xml:"state,attr"`
 				} `xml:"state"`
 				Service struct {
-					Name    string `xml:"name,attr"`
-					Product string `xml:"product,attr"`
-					Version string `xml:"version,attr"`
+					Name    string   `xml:"name,attr"`
+					Product string   `xml:"product,attr"`
+					Version string   `xml:"version,attr"`
+					CPEs    []string `xml:"cpe"`
 				} `xml:"service"`
 			} `xml:"ports>port"`
+			OS struct {
+				Matches []struct {
+					Name     string `xml:"name,attr"`
+					Accuracy string `xml:"accuracy,attr"`
+				} `xml:"osmatch"`
+			} `xml:"os"`
 		} `xml:"host"`
 	}
 	if err := xml.Unmarshal(data, &doc); err != nil {
@@ -488,6 +549,19 @@ func parseNmapXML(data []byte, res *Result, opts Options) error {
 		if ip != "" {
 			pushAsset(res, seenAssets, AssetCandidate{Type: "ip", IP: ip, Domain: host}, opts.MaxAssets)
 		}
+		if len(h.OS.Matches) > 0 && strings.TrimSpace(h.OS.Matches[0].Name) != "" {
+			om := h.OS.Matches[0]
+			res.Stats["os_identified"]++
+			pushFact(res, FactCandidate{
+				Summary:  fmt.Sprintf("[nmap-os] %s -> %s (accuracy=%s%%)", ip, clip(om.Name, 100), om.Accuracy),
+				Evidence: clip(om.Name+" ("+om.Accuracy+"%)", 200),
+			}, opts.MaxFacts)
+			res.Components = append(res.Components, ComponentCandidate{
+				Ecosystem: "os",
+				Name:      om.Name,
+				PkgType:   "os",
+			})
+		}
 		for _, p := range h.Ports {
 			if p.State.State != "open" {
 				continue
@@ -496,6 +570,19 @@ func parseNmapXML(data []byte, res *Result, opts Options) error {
 			res.Stats["open_ports"]++
 			svcName := strings.TrimSpace(p.Service.Name)
 			ver := strings.TrimSpace(strings.TrimSpace(p.Service.Product + " " + p.Service.Version))
+			if len(p.Service.CPEs) > 0 || p.Service.Product != "" {
+				cpe := ""
+				if len(p.Service.CPEs) > 0 {
+					cpe = p.Service.CPEs[0]
+				}
+				res.Components = append(res.Components, ComponentCandidate{
+					Ecosystem: "service",
+					Name:      strings.TrimSpace(p.Service.Product),
+					Version:   strings.TrimSpace(p.Service.Version),
+					CPE:       cpe,
+					PkgType:   "server",
+				})
+			}
 			pushAsset(res, seenAssets, AssetCandidate{
 				Type:        "service",
 				IP:          ip,
@@ -587,13 +674,24 @@ func parseTrivyJSON(data []byte, res *Result, opts Options) error {
 	var doc struct {
 		Results []struct {
 			Target          string `json:"Target"`
+			Class           string `json:"Class"`
+			Type            string `json:"Type"`
 			Vulnerabilities []struct {
-				VulnerabilityID  string `json:"VulnerabilityID"`
-				PkgName          string `json:"PkgName"`
-				InstalledVersion string `json:"InstalledVersion"`
-				FixedVersion     string `json:"FixedVersion"`
-				Severity         string `json:"Severity"`
-				Title            string `json:"Title"`
+				VulnerabilityID  string   `json:"VulnerabilityID"`
+				PkgName          string   `json:"PkgName"`
+				InstalledVersion string   `json:"InstalledVersion"`
+				FixedVersion     string   `json:"FixedVersion"`
+				Severity         string   `json:"Severity"`
+				Title            string   `json:"Title"`
+				PrimaryURL       string   `json:"PrimaryURL"`
+				CweIDs           []string `json:"CweIDs"`
+				PkgIdentifier    struct {
+					PURL string `json:"PURL"`
+				} `json:"PkgIdentifier"`
+				CVSS map[string]struct {
+					V3Vector string  `json:"V3Vector"`
+					V3Score  float64 `json:"V3Score"`
+				} `json:"CVSS"`
 			} `json:"Vulnerabilities"`
 			Misconfigurations []struct {
 				ID       string `json:"ID"`
@@ -616,9 +714,40 @@ func parseTrivyJSON(data []byte, res *Result, opts Options) error {
 			res.TotalItems++
 			sev := strings.ToLower(v.Severity)
 			res.Stats["vuln_"+sev]++
+			var cvssScore float64
+			var cvssVec string
+			for _, c := range v.CVSS {
+				if c.V3Score > cvssScore {
+					cvssScore = c.V3Score
+					cvssVec = c.V3Vector
+				}
+			}
+			res.CVEs = append(res.CVEs, CVECandidate{
+				ID:               strings.ToUpper(v.VulnerabilityID),
+				PkgName:          v.PkgName,
+				Ecosystem:        r.Type,
+				InstalledVersion: v.InstalledVersion,
+				FixedVersion:     v.FixedVersion,
+				Severity:         sev,
+				CVSSScore:        cvssScore,
+				CVSSVector:       cvssVec,
+				CWEIDs:           v.CweIDs,
+				PrimaryURL:       v.PrimaryURL,
+				Target:           r.Target,
+				Title:            v.Title,
+			})
+			if v.PkgName != "" {
+				res.Components = append(res.Components, ComponentCandidate{
+					Ecosystem: r.Type,
+					Name:      v.PkgName,
+					Version:   v.InstalledVersion,
+					PURL:      v.PkgIdentifier.PURL,
+					PkgType:   r.Class,
+				})
+			}
 			pushFact(res, FactCandidate{
 				Summary:  fmt.Sprintf("[trivy/%s] %s in %s@%s (%s)", sev, v.VulnerabilityID, v.PkgName, v.InstalledVersion, clip(r.Target, 80)),
-				Detail:   clip(fmt.Sprintf("fix=%s title=%s", v.FixedVersion, v.Title), 300),
+				Detail:   clip(fmt.Sprintf("fix=%s eco=%s cvss=%.1f title=%s", v.FixedVersion, r.Type, cvssScore, v.Title), 300),
 				Evidence: clip(fmt.Sprintf("%s %s@%s -> fix %s", v.VulnerabilityID, v.PkgName, v.InstalledVersion, v.FixedVersion), 240),
 				Severity: sev,
 			}, opts.MaxFacts)
@@ -652,10 +781,17 @@ func parseTrivyJSON(data []byte, res *Result, opts Options) error {
 func parseSyftCycloneDX(data []byte, res *Result, opts Options) error {
 	var doc struct {
 		Components []struct {
-			Name    string `json:"name"`
-			Version string `json:"version"`
-			Type    string `json:"type"`
-			Purl    string `json:"purl"`
+			Name     string `json:"name"`
+			Version  string `json:"version"`
+			Type     string `json:"type"`
+			Purl     string `json:"purl"`
+			CPE      string `json:"cpe"`
+			Licenses []struct {
+				License struct {
+					ID   string `json:"id"`
+					Name string `json:"name"`
+				} `json:"license"`
+			} `json:"licenses"`
 		} `json:"components"`
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
@@ -674,6 +810,22 @@ func parseSyftCycloneDX(data []byte, res *Result, opts Options) error {
 		if kind == "" {
 			kind = "unknown"
 		}
+		lic := ""
+		if len(c.Licenses) > 0 {
+			lic = c.Licenses[0].License.ID
+			if lic == "" {
+				lic = c.Licenses[0].License.Name
+			}
+		}
+		res.Components = append(res.Components, ComponentCandidate{
+			Ecosystem: kind,
+			Name:      c.Name,
+			Version:   c.Version,
+			PURL:      c.Purl,
+			CPE:       c.CPE,
+			PkgType:   c.Type,
+			License:   lic,
+		})
 		eco[kind]++
 		res.Stats["eco_"+kind]++
 	}

@@ -104,16 +104,16 @@ fi
 
 # 5. Skills check
 skill_count="$(docker exec artex sh -c 'find /app/skills -mindepth 2 -maxdepth 2 -name SKILL.md | wc -l' | tr -d ' ')"
-if [[ "$skill_count" -ge 36 ]]; then
+if [[ "$skill_count" -ge 42 ]]; then
   pass "skills loaded in container: $skill_count"
 else
-  warn "expected >=36 skills in container, found $skill_count"
+  warn "expected >=42 skills in container, found $skill_count"
 fi
 
 # 6. Swarm specialist roles seeded in PostgreSQL
 pg_user="$(read_env POSTGRES_USER)"; pg_user="${pg_user:-artex}"
 pg_db="$(read_env POSTGRES_DB)";     pg_db="${pg_db:-artex}"
-expected=(recon_worker service_worker nuclei_worker webapp_worker secrets_worker verifier_worker cms_worker sast_worker browser_worker cloud_worker osint_scope_worker auth_sso_worker iac_k8s_worker realtime_api_worker purple_team_worker)
+expected=(recon_worker service_worker nuclei_worker webapp_worker secrets_worker verifier_worker cms_worker sast_worker browser_worker cloud_worker osint_scope_worker auth_sso_worker iac_k8s_worker realtime_api_worker purple_team_worker cve_intel_worker remediation_worker)
 missing=0
 for key in "${expected[@]}"; do
   found="$(docker exec artex-postgres psql -U "$pg_user" -d "$pg_db" -tAc "SELECT count(*) FROM agents WHERE key='${key}'" | tr -d ' ')"
@@ -124,7 +124,7 @@ for key in "${expected[@]}"; do
     missing=$((missing + 1))
   fi
 done
-[[ "$missing" -eq 0 ]] && pass "all 15 Swarm specialist agents present in PostgreSQL" || fail "$missing Swarm agent(s) missing"
+[[ "$missing" -eq 0 ]] && pass "all 17 Swarm specialist agents present in PostgreSQL" || fail "$missing Swarm agent(s) missing"
 
 # 7. Toolcheck summary
 echo "--- artex-toolcheck ---"

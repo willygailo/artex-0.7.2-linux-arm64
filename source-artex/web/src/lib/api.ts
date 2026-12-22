@@ -1340,4 +1340,75 @@ export const api = {
   // 202 即返回，实际下载在后台跑，进度走 /api/update/stream。
   applyUpdate: () => post<{ ok: boolean; target: string }>(`/update/apply`),
   rollbackUpdate: () => post<{ ok: boolean }>(`/update/rollback`),
+
+  // ---- CVE Intelligence, Autumn Risk, Remediation & SBOM ----
+  cveLookup: (id: string, refresh = false) =>
+    get<{ cve: import("./types").CVEIntelRecord; warnings?: string[]; online: boolean }>(
+      `/cve/${encodeURIComponent(id)}${refresh ? "?refresh=1" : ""}`,
+    ),
+  cveSearch: (params?: { q?: string; ecosystem?: string; is_kev?: boolean; min_epss?: string; min_cvss?: string }) => {
+    const sp = new URLSearchParams();
+    if (params?.q) sp.set("q", params.q);
+    if (params?.ecosystem) sp.set("ecosystem", params.ecosystem);
+    if (params?.is_kev) sp.set("is_kev", "1");
+    if (params?.min_epss) sp.set("min_epss", params.min_epss);
+    if (params?.min_cvss) sp.set("min_cvss", params.min_cvss);
+    return get<{ items: import("./types").CVEIntelRecord[]; count: number; online: boolean }>(`/cve/search?${sp}`);
+  },
+  cveSync: (source: "kev" | "epss", cveIds?: string[]) =>
+    post<{ source: string; items_synced: number }>(`/cve/sync`, { source, cve_ids: cveIds }),
+  cveSyncStatus: () => get<import("./types").CVESyncStatus>(`/cve/sync/status`),
+  cveImport: (kind: "kev" | "snapshot", jsonBody: string) =>
+    fetch(`/api/cve/import?kind=${encodeURIComponent(kind)}`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: jsonBody,
+    }).then(async (r) => {
+      if (!r.ok) throw new Error(await r.text());
+      return r.json() as Promise<{ kind: string; items_imported: number }>;
+    }),
+  findingCVEEnrich: (id: string, body?: { cve_ids?: string[]; exposure?: string; criticality?: string }) =>
+    post<{ finding: import("./types").Finding; autumn_risk: { score: number; tier: string }; warnings?: string[] }>(
+      `/findings/${id}/cve-enrich`,
+      body ?? {},
+    ),
+  findingRemediation: (id: string) => get<import("./types").RemediationRecord>(`/findings/${id}/remediation`),
+  saveFindingRemediation: (id: string, body: import("./types").RemediationRecord) =>
+    fetch(`/api/findings/${id}/remediation`, {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then(async (r) => {
+      if (!r.ok) throw new Error(await r.text());
+      return r.json() as Promise<import("./types").RemediationRecord>;
+    }),
+  vulnPosture: (taskId?: string) =>
+    get<import("./types").VulnPostureStats>(`/dashboard/vuln-posture${taskId ? `?task_id=${encodeURIComponent(taskId)}` : ""}`),
+  sbomList: (taskId?: string) =>
+    get<{ sboms: import("./types").SBOMDocument[] }>(`/sbom${taskId ? `?task_id=${encodeURIComponent(taskId)}` : ""}`),
+  sbomUpload: (name: string, format: "syft-cyclonedx" | "spdx-json", jsonBody: string) =>
+    fetch(`/api/sbom/upload?format=${encodeURIComponent(format)}&name=${encodeURIComponent(name)}`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: jsonBody,
+    }).then(async (r) => {
+      if (!r.ok) throw new Error(await r.text());
+      return r.json() as Promise<{ sbom: import("./types").SBOMDocument; stats: Record<string, number> }>;
+    }),
+  sbomComponents: (id: number, params?: { ecosystem?: string; q?: string }) => {
+    const sp = new URLSearchParams();
+    if (params?.ecosystem) sp.set("ecosystem", params.ecosystem);
+    if (params?.q) sp.set("q", params.q);
+    return get<{ components: import("./types").AssetComponent[]; count: number }>(`/sbom/${id}/components?${sp}`);
+  },
+  sbomScanOSV: (id: number) =>
+    post<{ sbom_id: number; scanned: number; matches: Array<{ component: import("./types").AssetComponent; cves: string[] }> }>(
+      `/sbom/${id}/scan-osv`,
+      {},
+    ),
+  sbomDiff: (baseId: number, targetId: number) =>
+    get<import("./types").SBOMDiff>(`/sbom/diff?base=${baseId}&target=${targetId}`),
 };

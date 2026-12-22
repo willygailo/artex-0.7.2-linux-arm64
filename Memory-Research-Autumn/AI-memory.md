@@ -25,6 +25,21 @@ Curated, read-only reference index of authoritative public cybersecurity sources
 | **FIRST CVSS v4.0 Calculator** | https://www.first.org/cvss/calculator/4-0 | Standardized CVSS vector generation and scoring | `purple_team_worker` |
 | **Snyk Vulnerability DB** | https://security.snyk.io/ | Library/container CVE context, fix versions, and remediation guidance | `sast_worker`, `iac_k8s_worker` |
 
+### Machine-Readable CVE Feed APIs (Integrated in `source-artex/cveintel/`)
+
+| Feed | API Endpoint | Optional Auth Env |
+| :--- | :--- | :--- |
+| **NVD API v2.0** | `https://services.nvd.nist.gov/rest/json/cves/2.0` | `NVD_API_KEY` |
+| **MITRE CVE.org AWG** | `https://cveawg.mitre.org/api/cve/{cve_id}` | *(none)* |
+| **CISA KEV JSON** | `https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json` | *(none)* |
+| **OSV.dev API v1** | `https://api.osv.dev/v1/query` | *(none)* |
+| **GitHub Advisories** | `https://api.github.com/advisories` | `GITHUB_TOKEN` |
+| **FIRST EPSS API** | `https://api.first.org/data/v1/epss` | *(none)* |
+
+> **Additional Ecosystem Advisories (see `/opt/wordlists/cve-references.json`):** Android Security Bulletins (`https://source.android.com/docs/security/bulletin`), PostgreSQL Security (`https://www.postgresql.org/support/security/`), Nginx Security (`https://nginx.org/en/security_advisories.html`), Alpine SecDB (`https://security.alpinelinux.org/`), Cisco PSIRT, FortiGuard, Palo Alto, Juniper, and CISA ICS/Firmware advisories.
+>
+> **Swarm Lookup Extension:** `cve_intel_worker` → Sections 1, 2, 6 + Machine-Readable Feeds above; `remediation_worker` → Sections 2, 4, 6 + `remediation-tracking` skill.
+
 ---
 
 ## 2. Standards, Frameworks & Taxonomies

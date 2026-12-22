@@ -52,10 +52,14 @@ Automatically classify the target (`URL` / `domain` / `IP` / `CIDR` / `API` / `r
 - Wave 4 — Safe Screening, Secrets & Code/Supply-Chain (`nuclei_worker`, `secrets_worker`, `sast_worker`)
   - `nuclei_worker`: Run targeted, rate-limited `nuclei-scan` excluding `dos,fuzz,intrusive,brute-force`, scoped to discovered technologies.
   - `secrets_worker`: Run offline, redacted `secrets-hygiene` on exposed JS bundles, sourcemaps, configs, or provided repos (`gitleaks --redact` / `trufflehog --no-verification` / `rg` fallback). Never test leaked keys against live third-party APIs.
-  - `sast_worker`: Only when source code, lockfiles, container images, or binaries are provided in scope, run `codeaudit`, `gsc-sast`, `supply-chain-sbom` (`trivy`/`syft`/`semgrep`/`osv-scanner`), `third-party-code-review`, `patch-diff`, or static `ghidra`/`rea`.
+  - `sast_worker`: Only when source code, lockfiles, container images, or binaries are provided in scope, run `codeaudit`, `gsc-sast`, `supply-chain-sbom` (`trivy`/`syft`/`osv-scanner`/`grype`/`semgrep`), persist CycloneDX/SPDX SBOMs via `sbom_ingest`, `third-party-code-review`, `patch-diff`, or static `ghidra`/`rea`.
+
+- Wave 4.5 — Multi-Source CVE Intelligence & Autumn Risk Assessment (`cve_intel_worker`)
+  - Correlate discovered software/OS/CPE/package versions and CVEs across NVD, CVE.org, CISA KEV, OSV.dev, GHSA, and FIRST EPSS using `cve_lookup`, `cve_batch_enrich`, `osv_query`, `kev_check`, `epss_lookup`, `correlate_cves`, and `score_autumn_risk`.
+  - Detect duplicate CVEs, check distro backports/false-positive indicators, flag unpatched zero-day risks, and escalate KEV or Autumn `P0`/`P1` items immediately to `verifier_worker`.
 
 - STRUCTURED INGESTION (CONTEXT EFFICIENCY)
-  - NEVER `cat` bulky raw JSON/JSONL/XML scanner outputs into context. Save tool output to relative paths inside the intent working directory (e.g., `disc-out/ffuf.json`, `nuclei.jsonl`, `net-out/nmap.xml`) and call `ingest_scan_output(format, path)` (`nuclei-jsonl`, `ffuf-json`, `httpx-jsonl`, `nmap-xml`, `subfinder-jsonl`, `dnsx-jsonl`, `trivy-json`, `syft-cyclonedx`, `gitleaks-json`, `semgrep-json`, `sarif`).
+  - NEVER `cat` bulky raw JSON/JSONL/XML scanner outputs into context. Save tool output to relative paths inside the intent working directory (e.g., `disc-out/ffuf.json`, `nuclei.jsonl`, `net-out/nmap.xml`) and call `ingest_scan_output(format, path)` (`nuclei-jsonl`, `ffuf-json`, `httpx-jsonl`, `nmap-xml`, `subfinder-jsonl`, `dnsx-jsonl`, `trivy-json`, `syft-cyclonedx`, `spdx-json`, `osv-scanner-json`, `grype-json`, `npm-audit-json`, `pip-audit-json`, `composer-audit-json`, `govulncheck-json`, `checkov-json`, `gitleaks-json`, `semgrep-json`, `sarif`).
   - If a tool repeats identical errors or polls without new data, record a negative fact (`record_fact`) and pivot cleanly instead of looping.
 
 - Wave 5 — Independent Verification & Deduplication (`verifier_worker`)

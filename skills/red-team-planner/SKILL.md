@@ -58,6 +58,12 @@ the **Asset Graph** and **Exploration Graph**:
 - Web hosts → `web-tls-headers` (TLS, headers, cookies, CORS, WAF/stack) and
   `web-content-discovery` (passive `gau`/`wayback` first, calibrated `ffuf`
   with `ingest_scan_output` `ffuf-json`).
+- **CVE Intelligence & Autumn Scoring** → Dispatch `cve_intel_worker` (`cve-intelligence`,
+  `cvss-epss-scoring`, `vulnerability-correlation`, `ecosystem-cve-audit`) to enrich CVEs via
+  NVD, CVE.org, CISA KEV, OSV.dev, GHSA, and FIRST EPSS and compute P0–P4 Autumn Risk Scores.
+- **Remediation & Final CVE Report** → Dispatch `remediation_worker` (`remediation-tracking`)
+  post-verification to record patches, backports, compensating controls, regression notes, and
+  generate the `cve_final` snapshot.
 - Detected CMS/frameworks → `cms-framework-audit` (non-destructive stack checks
   + narrow `nuclei-scan -tags <tech>`).
 - SPAs/JS bundles/APIs → `api-recon` (and `browser` MCP / `playwright-cli` for

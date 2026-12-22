@@ -334,8 +334,27 @@ type FindingDTO struct {
 	PoCObserved       string `json:"poc_observed,omitempty"`
 	PoCRetestCmd      string `json:"poc_retest_cmd,omitempty"`
 	HardeningSnippet  string `json:"hardening_snippet,omitempty"`
-	ProofGrade        string `json:"proof_grade,omitempty"`
-	ProofHash         string `json:"proof_hash,omitempty"`
+	ProofGrade           string   `json:"proof_grade,omitempty"`
+	ProofHash            string   `json:"proof_hash,omitempty"`
+	CVEIDs               []string `json:"cve_ids,omitempty"`
+	CPEURIs              []string `json:"cpe_uris,omitempty"`
+	CVSSVersionUsed      string   `json:"cvss_version_used,omitempty"`
+	CVSSV4Vector         string   `json:"cvss_v4_vector,omitempty"`
+	CVSSV4Score          float64  `json:"cvss_v4_score,omitempty"`
+	EPSSScore            float64  `json:"epss_score,omitempty"`
+	EPSSPercentile       float64  `json:"epss_percentile,omitempty"`
+	IsKEV                bool     `json:"is_kev,omitempty"`
+	KEVDueDate           string   `json:"kev_due_date,omitempty"`
+	KEVRansomware        string   `json:"kev_ransomware,omitempty"`
+	AutumnRiskScore      float64  `json:"autumn_risk_score,omitempty"`
+	AutumnPriorityTier   string   `json:"autumn_priority_tier,omitempty"`
+	AffectedVersion      string   `json:"affected_version,omitempty"`
+	FixedVersion         string   `json:"fixed_version,omitempty"`
+	PatchAvailable       bool     `json:"patch_available,omitempty"`
+	Ecosystem            string   `json:"ecosystem,omitempty"`
+	FalsePositiveReason  string   `json:"false_positive_reason,omitempty"`
+	CompensatingControls string   `json:"compensating_controls,omitempty"`
+	ZeroDayRisk          bool     `json:"zero_day_risk,omitempty"`
 
 	Summary   string `json:"summary"`
 	Evidence  string `json:"evidence"`
@@ -490,12 +509,33 @@ func findingFromDB(f *db.DBFinding, assets map[int64]*db.Asset) FindingDTO {
 		PoCObserved:       f.PoCObserved,
 		PoCRetestCmd:      f.PoCRetestCmd,
 		HardeningSnippet:  f.HardeningSnippet,
-		ProofGrade:        f.ProofGrade,
-		ProofHash:         f.ProofHash,
-		Summary:           f.Summary,
-		Evidence:          f.Evidence,
-		Report:            f.Report,
-		TS:                rfc3339(f.CreatedAt),
+		ProofGrade:           f.ProofGrade,
+		ProofHash:            f.ProofHash,
+		CVEIDs:               f.CVEIDs,
+		CPEURIs:              f.CPEURIs,
+		CVSSVersionUsed:      f.CVSSVersionUsed,
+		CVSSV4Vector:         f.CVSSV4Vector,
+		CVSSV4Score:          f.CVSSV4Score,
+		EPSSScore:            f.EPSSScore,
+		EPSSPercentile:       f.EPSSPercentile,
+		IsKEV:                f.IsKEV,
+		KEVRansomware:        f.KEVRansomware,
+		AutumnRiskScore:      f.AutumnRiskScore,
+		AutumnPriorityTier:   f.AutumnPriorityTier,
+		AffectedVersion:      f.AffectedVersion,
+		FixedVersion:         f.FixedVersion,
+		PatchAvailable:       f.PatchAvailable,
+		Ecosystem:            f.Ecosystem,
+		FalsePositiveReason:  f.FalsePositiveReason,
+		CompensatingControls: f.CompensatingControls,
+		ZeroDayRisk:          f.ZeroDayRisk,
+		Summary:              f.Summary,
+		Evidence:             f.Evidence,
+		Report:               f.Report,
+		TS:                   rfc3339(f.CreatedAt),
+	}
+	if f.KEVDueDate != nil {
+		d.KEVDueDate = f.KEVDueDate.Format("2006-01-02")
 	}
 	if f.VerifiedAt != nil {
 		d.VerifiedAt = rfc3339(*f.VerifiedAt)

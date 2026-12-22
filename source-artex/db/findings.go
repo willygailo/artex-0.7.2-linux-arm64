@@ -51,10 +51,29 @@ type DBFinding struct {
 	PoCObserved       string
 	PoCRetestCmd      string
 	HardeningSnippet  string
-	ProofGrade        string
-	ProofHash         string
-	CreatedAt         time.Time
-	TaskDescription   string // populated via LEFT JOIN on tasks
+	ProofGrade           string
+	ProofHash            string
+	CVEIDs               []string
+	CPEURIs              []string
+	CVSSVersionUsed      string
+	CVSSV4Vector         string
+	CVSSV4Score          float64
+	EPSSScore            float64
+	EPSSPercentile       float64
+	IsKEV                bool
+	KEVDueDate           *time.Time
+	KEVRansomware        string
+	AutumnRiskScore      float64
+	AutumnPriorityTier   string
+	AffectedVersion      string
+	FixedVersion         string
+	PatchAvailable       bool
+	Ecosystem            string
+	FalsePositiveReason  string
+	CompensatingControls string
+	ZeroDayRisk          bool
+	CreatedAt            time.Time
+	TaskDescription      string // populated via LEFT JOIN on tasks
 }
 
 // Finding triage states (findings.status).
@@ -150,13 +169,23 @@ const findingSelectCols = `f.id, f.task_id, f.node_id, f.vulnclass, COALESCE(f.n
 	       f.verified_at, f.sla_due_at,
 	       COALESCE(f.poc_steps, ''), COALESCE(f.poc_command, ''), COALESCE(f.poc_baseline, ''),
 	       COALESCE(f.poc_observed, ''), COALESCE(f.poc_retest_cmd, ''), COALESCE(f.hardening_snippet, ''),
-	       COALESCE(NULLIF(f.proof_grade, ''), 'weak'), COALESCE(f.proof_hash, '')`
+	       COALESCE(NULLIF(f.proof_grade, ''), 'weak'), COALESCE(f.proof_hash, ''),
+	       array_to_json(COALESCE(f.cve_ids, '{}'))::text, array_to_json(COALESCE(f.cpe_uris, '{}'))::text, COALESCE(f.cvss_version_used, ''),
+	       COALESCE(f.cvss_v4_vector, ''), COALESCE(f.cvss_v4_score, 0),
+	       COALESCE(f.epss_score, 0), COALESCE(f.epss_percentile, 0),
+	       COALESCE(f.is_kev, false), f.kev_due_date, COALESCE(f.kev_ransomware, ''),
+	       COALESCE(f.autumn_risk_score, 0), COALESCE(f.autumn_priority_tier, ''),
+	       COALESCE(f.affected_version, ''), COALESCE(f.fixed_version, ''),
+	       COALESCE(f.patch_available, false), COALESCE(f.ecosystem, ''),
+	       COALESCE(f.false_positive_reason, ''), COALESCE(f.compensating_controls, ''),
+	       COALESCE(f.zero_day_risk, false)`
 
 // scanFindingRow scans one row shaped like findingSelectCols (+ optional report col).
 func scanFindingRow(scan func(...any) error, withReport bool) (*DBFinding, error) {
 	f := &DBFinding{}
 	var aidsJSON string
-	var verifiedAt, slaDueAt sql.NullTime
+	var verifiedAt, slaDueAt, kevDueDate sql.NullTime
+	var cveJSON, cpeJSON string
 	dest := []any{
 		&f.ID, &f.TaskID, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity,
 		&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.CreatedAt,
@@ -166,6 +195,15 @@ func scanFindingRow(scan func(...any) error, withReport bool) (*DBFinding, error
 		&f.VerificationState, &f.VerifiedBy, &verifiedAt, &slaDueAt,
 		&f.PoCSteps, &f.PoCCommand, &f.PoCBaseline, &f.PoCObserved,
 		&f.PoCRetestCmd, &f.HardeningSnippet, &f.ProofGrade, &f.ProofHash,
+		&cveJSON, &cpeJSON, &f.CVSSVersionUsed,
+		&f.CVSSV4Vector, &f.CVSSV4Score,
+		&f.EPSSScore, &f.EPSSPercentile,
+		&f.IsKEV, &kevDueDate, &f.KEVRansomware,
+		&f.AutumnRiskScore, &f.AutumnPriorityTier,
+		&f.AffectedVersion, &f.FixedVersion,
+		&f.PatchAvailable, &f.Ecosystem,
+		&f.FalsePositiveReason, &f.CompensatingControls,
+		&f.ZeroDayRisk,
 	}
 	if withReport {
 		dest = append(dest, &f.Report)
@@ -180,6 +218,18 @@ func scanFindingRow(scan func(...any) error, withReport bool) (*DBFinding, error
 	if slaDueAt.Valid {
 		t := slaDueAt.Time
 		f.SLADueAt = &t
+	}
+	if kevDueDate.Valid {
+		t := kevDueDate.Time
+		f.KEVDueDate = &t
+	}
+	_ = json.Unmarshal([]byte(cveJSON), &f.CVEIDs)
+	_ = json.Unmarshal([]byte(cpeJSON), &f.CPEURIs)
+	if f.CVEIDs == nil {
+		f.CVEIDs = []string{}
+	}
+	if f.CPEURIs == nil {
+		f.CPEURIs = []string{}
 	}
 	_ = json.Unmarshal([]byte(aidsJSON), &f.AssetIDs)
 	return f, nil
@@ -229,8 +279,13 @@ type FindingFilter struct {
 	Status    string // pending | false_positive | ignored | resolved
 	VulnClass string
 	TaskID    string // 任务 id(字符串形式;空/非法 = 不按任务筛选)
-	Query     string // 名称/类型/摘要/证据/报告正文的模糊检索关键词
-	Sort      string // "severity" | "time"
+	Query      string // 名称/类型/摘要/证据/报告正文的模糊检索关键词
+	Sort       string // "severity" | "autumn" | "time"
+	CVEID      string
+	IsKEV      bool
+	AutumnTier string
+	Ecosystem  string
+	SLAOverdue bool
 	// AssetScope 是资产树的节点 key(a:<id> / c:<id> / r:<domain> / __none__),
 	// 选中一个节点等于选中它的整棵子树。空 = 不按资产筛选。
 	AssetScope string
@@ -288,6 +343,24 @@ func (f FindingFilter) where() (string, []any) {
 		args = append(args, assetIDContainments(f.assetIDs))
 		conds = append(conds, fmt.Sprintf("f.asset_ids @> ANY($%d::jsonb[])", len(args)))
 	}
+	if cve := strings.ToUpper(strings.TrimSpace(f.CVEID)); cve != "" {
+		args = append(args, cve)
+		conds = append(conds, fmt.Sprintf("$%d = ANY(f.cve_ids)", len(args)))
+	}
+	if f.IsKEV {
+		conds = append(conds, "f.is_kev = true")
+	}
+	if tier := strings.ToUpper(strings.TrimSpace(f.AutumnTier)); tier != "" {
+		args = append(args, tier)
+		conds = append(conds, fmt.Sprintf("f.autumn_priority_tier = $%d", len(args)))
+	}
+	if eco := strings.TrimSpace(f.Ecosystem); eco != "" {
+		args = append(args, eco)
+		conds = append(conds, fmt.Sprintf("LOWER(f.ecosystem) = LOWER($%d)", len(args)))
+	}
+	if f.SLAOverdue {
+		conds = append(conds, "f.sla_due_at IS NOT NULL AND f.sla_due_at < now() AND f.status NOT IN ('fixed','resolved','false_positive','ignored','duplicate','risk_accepted')")
+	}
 	if query := strings.TrimSpace(f.Query); query != "" {
 		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(query)
 		args = append(args, "%"+escaped+"%")
@@ -334,7 +407,9 @@ func (d *DB) ListFindingsPage(f FindingFilter, page, pageSize int) ([]*DBFinding
 	order := "f.created_at DESC, f.id DESC"
 	if f.Sort == "severity" {
 		// critical > high > medium > low > 其它, then newest first.
-		order = `CASE f.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, f.created_at DESC, f.id DESC`
+		order = `CASE f.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, f.autumn_risk_score DESC, f.created_at DESC, f.id DESC`
+	} else if f.Sort == "autumn" {
+		order = `f.is_kev DESC, f.autumn_risk_score DESC, GREATEST(f.cvss_v4_score, f.cvss_score) DESC, f.created_at DESC, f.id DESC`
 	}
 	pageArgs := append(append([]any{}, args...), pageSize, (page-1)*pageSize)
 	q := fmt.Sprintf(`

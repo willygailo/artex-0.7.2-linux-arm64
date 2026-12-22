@@ -167,6 +167,26 @@ func FindingsSARIF(fs []*db.DBFinding, generatedAt time.Time) ([]byte, error) {
 		if f.SLADueAt != nil {
 			props["sla_due_at"] = f.SLADueAt.UTC().Format(time.RFC3339)
 		}
+		if len(f.CVEIDs) > 0 {
+			props["cve_ids"] = f.CVEIDs
+		}
+		if f.CVSSV4Score > 0 {
+			props["cvss_v4_score"] = f.CVSSV4Score
+			props["cvss_v4_vector"] = f.CVSSV4Vector
+		}
+		if f.EPSSScore > 0 {
+			props["epss_score"] = f.EPSSScore
+		}
+		if f.IsKEV {
+			props["is_kev"] = true
+		}
+		if f.AutumnRiskScore > 0 {
+			props["autumn_risk_score"] = f.AutumnRiskScore
+			props["autumn_priority_tier"] = f.AutumnPriorityTier
+		}
+		if f.FixedVersion != "" {
+			props["fixed_version"] = f.FixedVersion
+		}
 		results = append(results, sarifResult{
 			RuleID:     ruleID,
 			Level:      sarifLevel(f.Severity),

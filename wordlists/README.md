@@ -10,6 +10,9 @@ SecLists at runtime.
 | `api.txt` | API path segments (`/api/FUZZ`) | `/opt/wordlists/api.txt` | `./wordlists/api.txt` |
 | `subdomains.txt` | vhost fuzz (`Host: FUZZ.target`) | `/opt/wordlists/subdomains.txt` | `./wordlists/subdomains.txt` |
 | `params.txt` | parameter names (`?FUZZ=test`) | `/opt/wordlists/params.txt` | `./wordlists/params.txt` |
+| `well-known-security.txt` | defensive metadata/SBOM/OpenAPI/health paths | `/opt/wordlists/well-known-security.txt` | `./wordlists/well-known-security.txt` |
+| `tech-cpe-map.json` | technology signature → CPE 2.3 & OSV ecosystem map | `/opt/wordlists/tech-cpe-map.json` | `./wordlists/tech-cpe-map.json` |
+| `cve-references.json` | structured CVE feed APIs & vendor advisory catalog | `/opt/wordlists/cve-references.json` | `./wordlists/cve-references.json` |
 
 `WORDLISTS_DIR` and `FFUF_WORDLISTS_DIR` are set to `/opt/wordlists` in both
 `source-artex/Dockerfile` and `source-artex/Dockerfile.from-source`.

@@ -88,3 +88,4 @@ nmap -sT -sV -Pn -p 21,22,25,53,80,443,465,587,993,995,2375,2376,3306,5432,6379,
 - [ ] Discovered web services handed off to web skills; DNS handed off to `dns-audit`
 - [ ] Exposed infra checks stayed strictly read-only with zero data dumping
 - [ ] Findings documented with verbatim evidence and concrete network hardening steps
+- [ ] Pass `-O` (only when authorized and supported) / `-sV` XML outputs via `ingest_scan_output("nmap-xml", ...)` so OS matches and CPE tags feed `cve_intel_worker`

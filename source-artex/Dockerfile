@@ -194,6 +194,28 @@ RUN set -eux; \
       chmod -R a+rX /opt/checkov; \
     fi
 
+# Optional CVE / SBOM / ecosystem audit pack (grype, pip-audit).
+ARG INSTALL_CVE_TOOLS=0
+ARG GRYPE_VERSION=0.90.0
+ARG GRYPE_SHA256=""
+RUN set -eux; \
+    if [ "${INSTALL_CVE_TOOLS}" = "1" ]; then \
+      verify_sha() { f="$1"; expected="$2"; if [ -n "$expected" ]; then echo "${expected}  ${f}" | sha256sum -c -; elif [ "${REQUIRE_TOOL_SHA256}" = "1" ]; then echo "ERROR: missing required SHA256 for ${f}" >&2; exit 1; fi; }; \
+      arch="$(uname -m)"; \
+      case "$arch" in \
+        x86_64)  gr_arch="amd64" ;; \
+        aarch64) gr_arch="arm64" ;; \
+        *) echo "Unsupported arch: $arch" >&2; exit 1 ;; \
+      esac; \
+      curl -fsSL "https://github.com/anchore/grype/releases/download/v${GRYPE_VERSION}/grype_${GRYPE_VERSION}_linux_${gr_arch}.tar.gz" -o /tmp/grype.tgz; \
+      verify_sha /tmp/grype.tgz "${GRYPE_SHA256}"; \
+      tar -xzf /tmp/grype.tgz -C /usr/local/bin grype && chmod 0755 /usr/local/bin/grype && rm -f /tmp/grype.tgz; \
+      python3 -m venv /opt/pip-audit; \
+      /opt/pip-audit/bin/pip install --no-cache-dir --default-timeout=120 --retries 5 pip-audit; \
+      ln -sf /opt/pip-audit/bin/pip-audit /usr/local/bin/pip-audit; \
+      chmod -R a+rX /opt/pip-audit; \
+    fi
+
 # Smoke-check helper verifying binaries, templates, wordlists, and skills.
 RUN cat <<'EOF' > /usr/local/bin/artex-toolcheck
 #!/bin/sh
@@ -205,7 +227,7 @@ for c in curl openssl jq whois dig host nmap httpx nuclei ffuf katana subfinder 
          gau waybackurls assetfinder gospider hakrawler jsluice qsreplace unfurl anew \
          subzy favirecon mantra sslscan dnsrecon wafw00f whatweb gobuster arjun \
          sqlmap dalfox rg python3 bbot gitleaks trufflehog feroxbuster testssl.sh trivy syft semgrep \
-         checkov osv-scanner grpcurl websocat \
+         checkov osv-scanner grpcurl websocat grype pip-audit govulncheck \
          zano-cfleak cloudrip cloakquest3r origin-ip-bypass; do
   if command -v "$c" >/dev/null 2>&1; then
     printf "  [OK]      %-18s %s\n" "$c" "$(command -v "$c")"

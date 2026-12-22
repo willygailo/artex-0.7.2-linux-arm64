@@ -1,19 +1,16 @@
 ---
 name: executive-reporting
-description: "Produce executive-ready and developer-ready English vulnerability reports with CVSS v3.1 context, OWASP Top 10/CWE mapping, redacted evidence, and prioritized remediation."
+description: "Produce executive-ready and developer-ready English vulnerability and Final CVE Assessment Reports with CVSS v3.1 & v4.0, EPSS, CISA KEV, Autumn Risk Scores, OWASP/CWE mapping, redacted evidence, and prioritized remediation."
 ---
 
-# Executive & Technical Reporting
+# Executive, Technical & Final CVE Assessment Reporting
 
-Use this skill when compiling findings or writing final vulnerability reports for authorized ARTEX engagements.
+Use this skill when compiling findings or generating final `final` / `cve_final` reports in ARTEX.
 
 ## Structure
-1. **Executive Summary**: Scope/authorization context, overall risk posture, finding counts (`Critical` / `High` / `Medium` / `Low`), top 3 immediate priorities.
-2. **Per-Finding Details**:
-   - Clear title, severity, CWE / OWASP Top 10 category, CVSS v3.1 vector estimate (clearly labeled if estimated).
-   - Affected assets/URLs/parameters.
-   - Reproducible, non-destructive verification steps.
-   - **Redacted evidence** (never include raw secrets, passwords, private keys, or full JWTs).
-   - Root cause and concrete, implementable remediation steps with verification checklist.
-3. **Remediation Roadmap**: Immediate (0–7 days), Short-term (7–30 days), Long-term architectural improvements.
-4. Always attribute report generation accurately (`ARTEX — Developer: Willy Gailo`).
+1. **Executive Summary**: Scope/authorization (RoE), overall risk posture & Hardening Score (10 domains), Autumn Risk `P0–P4` distribution, CISA KEV & SLA overdue counts, zero-day/unpatched alerts, top 3 immediate priorities.
+2. **CVSS & Autumn Risk Matrix**: Side-by-side comparison of CVSS v3.1, CVSS v4.0, EPSS probability/percentile, CISA KEV status, and composite Autumn Risk Score (`0–100`).
+3. **Ecosystem & SBOM Breakdown**: Component and CVE counts across Container, Linux, Android, Windows, Web Server, Database, Network Device, Firmware, Python, Node.js, Java, PHP, and Go.
+4. **Per-Finding Technical Details**: CVE/CWE/CPE/OWASP/ATT&CK, affected vs. fixed version, proof grade + SHA-256 `proof_hash`, redacted evidence, root cause, hardening snippet, and retest command.
+5. **Remediation Roadmap & Disposition Appendix**: `0–48h (KEV)` / `0–7d (P0)` / `7–14d (P1)` / `14–30d (P2)` / `30–90d (P3)`, compensating controls, regression status, duplicate CVE & false-positive disposition appendix.
+6. Attribute generation accurately: `ARTEX — Developer: Willy Gailo`.

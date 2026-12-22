@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/ingest"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -133,15 +134,34 @@ func (t *ToolSet) ingestScanOutput() actool.CoreTool {
 				sample = append(sample, res.Facts[i].Summary)
 			}
 			out := map[string]any{
-				"format":           res.Format,
-				"path":             res.Path,
-				"total_items":      res.TotalItems,
-				"assets_extracted": len(res.Assets),
-				"facts_recorded":   factsRecorded,
-				"fact_errors":      factErrors,
-				"stats":            res.Stats,
-				"truncated":        res.Truncated,
-				"sample_summaries": sample,
+				"format":               res.Format,
+				"path":                 res.Path,
+				"total_items":          res.TotalItems,
+				"assets_extracted":     len(res.Assets),
+				"components_extracted": len(res.Components),
+				"cves_extracted":       len(res.CVEs),
+				"facts_recorded":       factsRecorded,
+				"fact_errors":          factErrors,
+				"stats":                res.Stats,
+				"truncated":            res.Truncated,
+				"sample_summaries":     sample,
+			}
+			if pg := t.pgHandle(); pg != nil && len(res.Components) > 0 && (a.Format == "syft-cyclonedx" || a.Format == "spdx-json") {
+				doc := db.SBOMDocument{Name: a.Path, Format: a.Format}
+				if t.taskID > 0 {
+					v := t.taskID
+					doc.TaskID = &v
+				}
+				comps := make([]db.AssetComponent, 0, len(res.Components))
+				for _, c := range res.Components {
+					comps = append(comps, db.AssetComponent{
+						Ecosystem: c.Ecosystem, Name: c.Name, Version: c.Version,
+						PURL: c.PURL, CPE: c.CPE, PkgType: c.PkgType, License: c.License,
+					})
+				}
+				if saved, err := pg.SaveSBOMWithComponents(doc, nil, comps); err == nil {
+					out["sbom_id"] = saved.ID
+				}
 			}
 			if assetSummary != "" {
 				out["asset_gate_summary"] = assetSummary

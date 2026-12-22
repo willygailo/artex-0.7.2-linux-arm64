@@ -64,10 +64,11 @@ func roleMaxConcurrentForProfile(role, profile string) int {
 		case "recon_worker":
 			return 5
 		case "service_worker", "nuclei_worker", "verifier_worker", "cms_worker",
-			"browser_worker", "osint_scope_worker", "iac_k8s_worker", "purple_team_worker":
+			"browser_worker", "osint_scope_worker", "iac_k8s_worker", "purple_team_worker",
+			"remediation_worker":
 			return 2
 		case "webapp_worker", "secrets_worker", "sast_worker", "cloud_worker",
-			"auth_sso_worker", "realtime_api_worker":
+			"auth_sso_worker", "realtime_api_worker", "cve_intel_worker":
 			return 3
 		}
 	}

@@ -112,7 +112,34 @@ func writeFindingMarkdownSection(b *strings.Builder, idx int, f *db.DBFinding) {
 		fmt.Fprintf(b, "- **Occurrences (deduplicated)**: %d\n", f.SeenCount)
 	}
 	if f.CVSSScore > 0 {
-		fmt.Fprintf(b, "- **CVSS**: %.1f %s\n", f.CVSSScore, f.CVSSVector)
+		fmt.Fprintf(b, "- **CVSS v3.1**: %.1f %s\n", f.CVSSScore, f.CVSSVector)
+	}
+	if f.CVSSV4Score > 0 || f.CVSSV4Vector != "" {
+		fmt.Fprintf(b, "- **CVSS v4.0**: %.1f %s\n", f.CVSSV4Score, f.CVSSV4Vector)
+	}
+	if len(f.CVEIDs) > 0 {
+		fmt.Fprintf(b, "- **CVEs**: %s\n", strings.Join(f.CVEIDs, ", "))
+	}
+	if f.EPSSScore > 0 {
+		fmt.Fprintf(b, "- **EPSS**: %.2f%% (percentile: %.1f%%)\n", f.EPSSScore*100, f.EPSSPercentile*100)
+	}
+	if f.IsKEV {
+		fmt.Fprintf(b, "- **CISA KEV**: YES (Ransomware: %s)\n", nz(f.KEVRansomware, "Unknown"))
+	}
+	if f.AutumnRiskScore > 0 {
+		fmt.Fprintf(b, "- **Autumn Risk Score**: %.1f/100 (%s)\n", f.AutumnRiskScore, nz(f.AutumnPriorityTier, "—"))
+	}
+	if f.FixedVersion != "" {
+		fmt.Fprintf(b, "- **Fixed Version**: %s\n", f.FixedVersion)
+	}
+	if f.Ecosystem != "" {
+		fmt.Fprintf(b, "- **Ecosystem**: %s\n", f.Ecosystem)
+	}
+	if f.CompensatingControls != "" {
+		fmt.Fprintf(b, "- **Compensating Controls**: %s\n", guard.RedactSecrets(f.CompensatingControls))
+	}
+	if f.FalsePositiveReason != "" {
+		fmt.Fprintf(b, "- **False-Positive Analysis**: %s\n", guard.RedactSecrets(f.FalsePositiveReason))
 	}
 	if f.CWEID != "" {
 		fmt.Fprintf(b, "- **CWE**: %s\n", f.CWEID)
@@ -256,7 +283,7 @@ func FindingsCSV(fs []*db.DBFinding) []byte {
 	var buf bytes.Buffer
 	buf.WriteString("\xEF\xBB\xBF") // UTF-8 BOM
 	w := csv.NewWriter(&buf)
-	_ = w.Write([]string{"ID", "Name", "Category", "Severity", "Status", "Task", "Discovered At", "Summary", "Traffic Evidence Count", "Traffic Evidence IDs"})
+	_ = w.Write([]string{"ID", "Name", "Category", "Severity", "Status", "Task", "Discovered At", "Summary", "CVEs", "CVSS v3.1", "CVSS v4.0", "EPSS", "CISA KEV", "Autumn Score", "Autumn Tier", "Ecosystem", "Fixed Version", "Traffic Evidence Count", "Traffic Evidence IDs"})
 	for _, f := range items {
 		_ = w.Write([]string{
 			fmt.Sprintf("%d", f.ID),
@@ -267,6 +294,15 @@ func FindingsCSV(fs []*db.DBFinding) []byte {
 			f.TaskDescription,
 			f.CreatedAt.Format("2006-01-02 15:04:05"),
 			strings.TrimSpace(f.Summary),
+			strings.Join(f.CVEIDs, ";"),
+			fmt.Sprintf("%.1f", f.CVSSScore),
+			fmt.Sprintf("%.1f", f.CVSSV4Score),
+			fmt.Sprintf("%.5f", f.EPSSScore),
+			fmt.Sprintf("%t", f.IsKEV),
+			fmt.Sprintf("%.2f", f.AutumnRiskScore),
+			f.AutumnPriorityTier,
+			f.Ecosystem,
+			f.FixedVersion,
 			fmt.Sprint(len(f.TrafficBindings)), findingTrafficIDs(f),
 		})
 	}

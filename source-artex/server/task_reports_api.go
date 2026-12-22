@@ -67,6 +67,10 @@ func (s *Server) generateTaskReportSnapshot(ctx context.Context, t *Task, kind, 
 	scorecard := report.BuildHardeningScorecard(fs)
 	md := report.TaskReportMarkdown(fs, meta)
 	htmlBody := report.TaskReportHTML(fs, meta)
+	if normKind == "cve_final" {
+		md = report.FinalCVEReportMarkdown(fs, meta)
+		htmlBody = report.FinalCVEReportHTML(fs, meta)
+	}
 	sarifBytes, _ := report.FindingsSARIF(fs, meta.GeneratedAt)
 
 	return s.m.pg.SaveTaskReport(db.TaskReport{

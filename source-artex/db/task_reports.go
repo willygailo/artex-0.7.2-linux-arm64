@@ -19,6 +19,12 @@ type TaskReportCounts struct {
 	StrongProof     int `json:"strong_proof"`
 	ModerateProof   int `json:"moderate_proof"`
 	WeakProof       int `json:"weak_proof"`
+	KEVCount        int `json:"kev_count,omitempty"`
+	EPSSHighCount   int `json:"epss_high_count,omitempty"`
+	ZeroDayCount    int `json:"zero_day_count,omitempty"`
+	SLAOverdueCount int `json:"sla_overdue_count,omitempty"`
+	P0Count         int `json:"p0_count,omitempty"`
+	P1Count         int `json:"p1_count,omitempty"`
 }
 
 // TaskReportSummary is returned in report history listings (without heavy HTML/MD bodies).
@@ -53,6 +59,8 @@ func ValidTaskReportKind(k string) (string, bool) {
 		return "stopped", true
 	case "final":
 		return "final", true
+	case "cve_final":
+		return "cve_final", true
 	default:
 		return "", false
 	}

@@ -143,6 +143,36 @@ var builtinPlaybooks = []PlaybookPreset{
 			"Wave 6: Purple-team mapping & executive reports",
 		},
 	},
+	{
+		Key:             "cve_vuln_intel_lifecycle",
+		Name:            "Full 01–100 CVE Intelligence & Remediation Lifecycle",
+		Standard:        "NIST SP 800-115 + CVSS v4.0 + EPSS + CISA KEV + CycloneDX",
+		Description:     "End-to-end 17-specialist automated CVE discovery, multi-source vulnerability intelligence (NVD, CVE.org, KEV, OSV.dev, GHSA, EPSS), Autumn Risk scoring, SBOM/multi-ecosystem analysis, verification, remediation tracking, and Final CVE Assessment Report (01–100).",
+		RecommendedRoE:  "thorough",
+		SpecialistRoles: []string{
+			"osint_scope_worker", "recon_worker", "service_worker", "cloud_worker", "iac_k8s_worker",
+			"webapp_worker", "cms_worker", "auth_sso_worker", "realtime_api_worker", "browser_worker",
+			"nuclei_worker", "secrets_worker", "sast_worker", "cve_intel_worker", "verifier_worker",
+			"purple_team_worker", "remediation_worker",
+		},
+		Skills: []string{
+			"asset-inventory-classification", "cve-intelligence", "cvss-epss-scoring",
+			"vulnerability-correlation", "remediation-tracking", "ecosystem-cve-audit",
+			"supply-chain-sbom", "dns-audit", "network-service-recon", "web-tls-headers",
+			"nuclei-scan", "finding-evidence", "purple-team-validation", "executive-reporting",
+		},
+		GoalTemplate: "Run the full 01–100 automated CVE discovery, vulnerability intelligence (NVD/CVE.org/KEV/OSV/GHSA/EPSS), Autumn severity assessment, SBOM & multi-ecosystem audit, safe verification, remediation tracking, and Final CVE Assessment Report (cve_final) for authorized target {target}.",
+		Constraints:  "Strictly authorized, non-destructive defensive assessment only; no exploit execution or credential brute-forcing; mandatory secret redaction; untrusted-data framing on all target and advisory outputs.",
+		CoverageChecklist: []string{
+			"01-03: Pre-engagement, Scope & RoE verification",
+			"04-21: Recon, OS/version/CPE discovery & asset classification",
+			"22-30: Multi-layer vulnerability, container, dependency & config scanning",
+			"31-52: NVD/CVE.org/KEV/OSV/GHSA/EPSS, CVSS v3.1/v4.0, Autumn Score, dedup & FP analysis",
+			"53-65: Safe verification, exposure, KEV & zero-day prioritization",
+			"66-77: Patch availability, backport check, compensating controls & CVE retesting",
+			"78-100: SBOM, multi-ecosystem analysis, dashboard & Final CVE Assessment Report (cve_final)",
+		},
+	},
 }
 
 func (s *Server) listPlaybooks(w http.ResponseWriter, r *http.Request) {

@@ -27,3 +27,11 @@ func FindingFingerprint(hostOrURL, vulnClass, param string) string {
 	sum := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(sum[:16])
 }
+
+// FindingCVEFingerprint computes a CVE-scoped deduplication key so concurrent
+// scanners reporting the same CVE on the same asset/component merge cleanly.
+func FindingCVEFingerprint(assetOrComponent, cveID string) string {
+	raw := "cve|" + strings.ToLower(strings.TrimSpace(assetOrComponent)) + "|" + strings.ToUpper(strings.TrimSpace(cveID))
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:16])
+}

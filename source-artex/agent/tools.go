@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Autumn-27/artex/cveintel"
 	"github.com/Autumn-27/artex/db"
 	acperm "github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
@@ -68,6 +69,8 @@ type ToolSet struct {
 	// graph is global and shared). Worker = its claimed intent; planner = begin root.
 	ownerNode int64
 	runDir    string // isolated intent working directory for ingest_scan_output
+	cveIntel  *cveintel.Service
+	pg        *db.DB
 	GoalMet   bool
 	Reason    string
 	writes    WriteCounts
@@ -1259,8 +1262,20 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		"poc_command":       str("Optional sanitized curl/CLI command demonstrating the issue"),
 		"poc_baseline":      str("Optional baseline/control output for comparison"),
 		"poc_observed":      str("Optional verbatim proof output observed from the target (redacted)"),
-		"poc_retest_cmd":    str("Optional safe command to verify the fix after remediation"),
-		"hardening_snippet": str("Optional ready-to-apply config/header/code/IAM hardening snippet"),
+		"poc_retest_cmd":        str("Optional safe command to verify the fix after remediation"),
+		"hardening_snippet":     str("Optional ready-to-apply config/header/code/IAM hardening snippet"),
+		"cve_ids":               map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional CVE identifiers (e.g., CVE-2024-3094)"},
+		"cpe_uris":              map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional CPE 2.3 URIs"},
+		"cvss_v4_vector":        str("Optional CVSS v4.0 vector string"),
+		"cvss_v4_score":         map[string]any{"type": "number", "description": "Optional CVSS v4.0 numeric score (0.0-10.0)"},
+		"epss_score":            map[string]any{"type": "number", "description": "Optional FIRST EPSS probability (0.0-1.0)"},
+		"is_kev":                map[string]any{"type": "boolean", "description": "Optional CISA KEV known exploited flag"},
+		"affected_version":      str("Optional detected affected version"),
+		"fixed_version":         str("Optional vendor fixed/patched version"),
+		"ecosystem":             str("Optional package/platform ecosystem (PyPI, npm, Maven, Packagist, Debian, Container, etc.)"),
+		"false_positive_reason": str("Optional false-positive triage note"),
+		"compensating_controls": str("Optional compensating controls reducing residual risk"),
+		"zero_day_risk":         map[string]any{"type": "boolean", "description": "Optional unpatched/zero-day risk flag"},
 		"intent_id":        idp("Current task's intent id"), "asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Affected asset id(s)"},
 		"evidence":         str("Evidence/PoC text"),
 		"evidence_hint_id": idp("Optional: hint node ID in this task corresponding to this vulnerability, automatically carrying its structured traffic_refs; cannot reference inherited hints or hints belonging to other vulnerabilities"),
@@ -1282,6 +1297,18 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			PoCObserved                                  string            `json:"poc_observed"`
 			PoCRetestCmd                                 string            `json:"poc_retest_cmd"`
 			HardeningSnippet                             string            `json:"hardening_snippet"`
+			CVEIDs                                       []string          `json:"cve_ids"`
+			CPEURIs                                      []string          `json:"cpe_uris"`
+			CVSSV4Vector                                 string            `json:"cvss_v4_vector"`
+			CVSSV4Score                                  float64           `json:"cvss_v4_score"`
+			EPSSScore                                    float64           `json:"epss_score"`
+			IsKEV                                        bool              `json:"is_kev"`
+			AffectedVersion                              string            `json:"affected_version"`
+			FixedVersion                                 string            `json:"fixed_version"`
+			Ecosystem                                    string            `json:"ecosystem"`
+			FalsePositiveReason                          string            `json:"false_positive_reason"`
+			CompensatingControls                         string            `json:"compensating_controls"`
+			ZeroDayRisk                                  bool              `json:"zero_day_risk"`
 			IntentID                                     json.RawMessage   `json:"intent_id"`
 			AssetIDs                                     []json.RawMessage `json:"asset_ids"`
 			TrafficRefs                                  []db.TrafficRef   `json:"traffic_refs"`
@@ -1316,7 +1343,24 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			AttackTechnique: a.AttackTechnique, Remediation: a.Remediation, DetectionRule: a.DetectionRule,
 			PoCSteps: a.PoCSteps, PoCCommand: a.PoCCommand, PoCBaseline: a.PoCBaseline,
 			PoCObserved: a.PoCObserved, PoCRetestCmd: a.PoCRetestCmd, HardeningSnippet: a.HardeningSnippet,
+			CVEIDs: a.CVEIDs, CPEURIs: a.CPEURIs, CVSSV4Vector: a.CVSSV4Vector, CVSSV4Score: a.CVSSV4Score,
+			EPSSScore: a.EPSSScore, IsKEV: a.IsKEV, AffectedVersion: a.AffectedVersion, FixedVersion: a.FixedVersion,
+			Ecosystem: a.Ecosystem, FalsePositiveReason: a.FalsePositiveReason,
+			CompensatingControls: a.CompensatingControls, ZeroDayRisk: a.ZeroDayRisk,
 		}
+		if len(input.CVEIDs) == 0 {
+			input.CVEIDs = cveintel.ExtractCVEIDs(input.Name + " " + input.Summary + " " + input.Evidence)
+		}
+		ar := cveintel.ScoreAutumnRisk(cveintel.AutumnRiskInput{
+			Severity: input.Severity, CVSSV31Score: input.CVSSScore, CVSSV4Score: input.CVSSV4Score,
+			EPSSScore: input.EPSSScore, IsKEV: input.IsKEV,
+			PatchAvailable: strings.TrimSpace(input.FixedVersion) != "", FixedVersion: input.FixedVersion,
+			ZeroDayRisk: input.ZeroDayRisk, CompensatingControls: input.CompensatingControls,
+		})
+		input.CVSSVersionUsed = ar.CVSSVersionUsed
+		input.AutumnRiskScore = ar.Score
+		input.AutumnPriorityTier = ar.Tier
+		input.ZeroDayRisk = ar.ZeroDayRisk
 		if t.worker == "verifier_worker" {
 			input.VerificationState = "confirmed"
 			input.VerifiedBy = t.worker

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/cveintel"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/artex/llmpool"
@@ -119,6 +120,7 @@ type Server struct {
 	archiveWake chan struct{}
 	archiveWG   sync.WaitGroup
 	side        *sideQuestionState
+	cveIntel    *cveintel.Service
 }
 
 // provEntry is a cached provider + its config for one LLM profile id.
@@ -158,7 +160,10 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		triggerActive: map[string]int{}, triggerCfg: map[string]triggerBehavior{},
 		profChatAgents: map[int64]*agent.ChatAgent{},
 		provByProfile:  map[int64]*provEntry{}, llmHealth: newLLMHealthRegistry(m.pg),
-		taskAgents: map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1)}
+		taskAgents: map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1),
+		cveIntel: cveintel.NewService(m.pg, cveintel.DefaultConfig())}
+	agent.DefaultCVEIntel = s.cveIntel
+	agent.DefaultPG = m.pg
 	s.initSideQuestions()
 	// 熔断阈值/冷却是失败路径上的热参数，启动时把全局重试策略推给 Registry 一次；
 	// 之后每次保存策略再推一次（saveLLMRetryPolicy）。
@@ -754,6 +759,23 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/tasks/{id}/reports/{rid}/download", s.taskReportDownload)
 	mux.HandleFunc("GET /api/tasks/{id}/roe", s.taskRoEGet)
 	mux.HandleFunc("PUT /api/tasks/{id}/roe", s.taskRoEUpdate)
+
+	// CVE Intelligence, SBOM, Autumn Risk, Remediation & Vuln Posture Dashboard
+	mux.HandleFunc("GET /api/cve/search", s.cveSearch)
+	mux.HandleFunc("POST /api/cve/sync", s.cveSync)
+	mux.HandleFunc("GET /api/cve/sync/status", s.cveSyncStatus)
+	mux.HandleFunc("POST /api/cve/import", s.cveImport)
+	mux.HandleFunc("POST /api/cve/correlate/{taskID}", s.cveCorrelateTask)
+	mux.HandleFunc("GET /api/cve/{id}", s.cveLookup)
+	mux.HandleFunc("POST /api/findings/{id}/cve-enrich", s.findingCVEEnrich)
+	mux.HandleFunc("GET /api/findings/{id}/remediation", s.findingRemediationGet)
+	mux.HandleFunc("PUT /api/findings/{id}/remediation", s.findingRemediationPut)
+	mux.HandleFunc("GET /api/dashboard/vuln-posture", s.dashboardVulnPosture)
+	mux.HandleFunc("GET /api/sbom", s.sbomList)
+	mux.HandleFunc("POST /api/sbom/upload", s.sbomUpload)
+	mux.HandleFunc("GET /api/sbom/diff", s.sbomDiff)
+	mux.HandleFunc("GET /api/sbom/{id}/components", s.sbomComponents)
+	mux.HandleFunc("POST /api/sbom/{id}/scan-osv", s.sbomScanOSV)
 
 	// 工作空间文件管理器（针对 workDir）
 	mux.HandleFunc("GET /api/workspace/list", s.wsList)

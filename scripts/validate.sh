@@ -78,6 +78,20 @@ if ./wordlists/fetch-seclists.sh --verify-local; then
 else
   fail "Bundled wordlists hygiene check failed"
 fi
+if python3 - "$ROOT_DIR" <<'PY'
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1]) / "wordlists"
+cpe = json.loads((root / "tech-cpe-map.json").read_text(encoding="utf-8"))
+assert cpe.get("mappings") and all("vendor" in m and "product" in m and "signature" in m for m in cpe["mappings"])
+refs = json.loads((root / "cve-references.json").read_text(encoding="utf-8"))
+assert len(refs.get("primary_feeds", [])) >= 6 and refs.get("ecosystem_advisories")
+print(f"Validated tech-cpe-map.json ({len(cpe['mappings'])} mappings) & cve-references.json ({len(refs['primary_feeds'])} primary feeds)")
+PY
+then
+  pass "Defensive JSON reference dictionaries valid"
+else
+  fail "Defensive JSON reference dictionaries invalid"
+fi
 
 echo
 echo "=== 4. Relative Markdown links ==="

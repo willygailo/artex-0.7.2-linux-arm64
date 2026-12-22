@@ -17,6 +17,7 @@ import {
 import { Bar, BarChart, CartesianGrid, Tooltip as RechartsTooltip, XAxis, YAxis } from "recharts";
 
 import { StatusBadge } from "@/components/status-badge";
+import { VulnPosturePanel } from "@/components/vuln-posture-panel";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
@@ -1206,6 +1207,9 @@ export default function DashboardPage() {
           )}
         </Card>
       </div>
+
+      {/* ── Autumn CVE Posture & Intelligence Panel (feature 84) ── */}
+      <VulnPosturePanel />
     </div>
   );
 }

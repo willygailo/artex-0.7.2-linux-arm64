@@ -9,6 +9,7 @@ import { ArrowLeftIcon, ArrowUpRightIcon, ShieldAlertIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { CopyButton } from "@/components/copy-button";
+import { FindingCVERemediationPanel } from "@/components/finding-cve-remediation-panel";
 import { FindingRetestPanel } from "@/components/finding-retest-panel";
 import { FindingTrafficPanel } from "@/components/finding-traffic-panel";
 import { Markdown } from "@/components/markdown";
@@ -382,6 +383,8 @@ function FindingDetailInner() {
                 </FieldRow>
               </CardContent>
             </Card>
+
+            <FindingCVERemediationPanel finding={finding} onUpdated={setFinding} />
 
             {(finding.proof_grade || finding.poc_steps || finding.poc_command || finding.poc_observed || finding.hardening_snippet || finding.poc_retest_cmd) && (
               <Card className="lg:col-span-2">

@@ -1436,3 +1436,177 @@ CREATE TABLE IF NOT EXISTS task_roe (
     expires_at TIMESTAMPTZ,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- =====================================================================
+-- N. CVE Intelligence, CVSS v4.0, EPSS, KEV, Autumn Risk, SBOM & Remediation
+-- =====================================================================
+
+-- Asset classification, OS fingerprinting, exposure & CPE (features 04, 15-17, 21, 47, 58)
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS criticality  TEXT NOT NULL DEFAULT 'medium';
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS environment  TEXT NOT NULL DEFAULT 'unknown';
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS exposure     TEXT NOT NULL DEFAULT 'unknown';
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS asset_class  TEXT NOT NULL DEFAULT '';
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS os_name      TEXT NOT NULL DEFAULT '';
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS os_version   TEXT NOT NULL DEFAULT '';
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS cpe_uris     TEXT[] NOT NULL DEFAULT '{}';
+CREATE INDEX IF NOT EXISTS idx_assets_cpe_uris ON assets USING GIN(cpe_uris);
+
+-- Extended CVE / CVSS v4.0 / EPSS / KEV / Autumn Risk / Remediation fields on findings
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS cve_ids               TEXT[]       NOT NULL DEFAULT '{}';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS cpe_uris              TEXT[]       NOT NULL DEFAULT '{}';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS cvss_version_used     TEXT         NOT NULL DEFAULT '';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS cvss_v4_vector        TEXT         NOT NULL DEFAULT '';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS cvss_v4_score         NUMERIC(3,1) NOT NULL DEFAULT 0;
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS epss_score            NUMERIC(6,5) NOT NULL DEFAULT 0;
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS epss_percentile       NUMERIC(6,5) NOT NULL DEFAULT 0;
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS is_kev                BOOLEAN      NOT NULL DEFAULT false;
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS kev_due_date          DATE;
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS kev_ransomware        TEXT         NOT NULL DEFAULT '';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS autumn_risk_score     NUMERIC(5,2) NOT NULL DEFAULT 0;
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS autumn_priority_tier  TEXT         NOT NULL DEFAULT '';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS affected_version      TEXT         NOT NULL DEFAULT '';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS fixed_version         TEXT         NOT NULL DEFAULT '';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS patch_available       BOOLEAN      NOT NULL DEFAULT false;
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS ecosystem             TEXT         NOT NULL DEFAULT '';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS false_positive_reason TEXT         NOT NULL DEFAULT '';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS compensating_controls TEXT         NOT NULL DEFAULT '';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS zero_day_risk         BOOLEAN      NOT NULL DEFAULT false;
+CREATE INDEX IF NOT EXISTS idx_findings_cve_ids    ON findings USING GIN(cve_ids);
+CREATE INDEX IF NOT EXISTS idx_findings_kev        ON findings(is_kev) WHERE is_kev;
+CREATE INDEX IF NOT EXISTS idx_findings_autumn     ON findings(autumn_risk_score DESC);
+CREATE INDEX IF NOT EXISTS idx_findings_ecosystem  ON findings(ecosystem) WHERE ecosystem <> '';
+
+-- Allow 'cve_final' snapshots on task_reports (feature 100)
+DO $$
+DECLARE cname text;
+BEGIN
+    SELECT conname INTO cname FROM pg_constraint
+     WHERE conrelid='task_reports'::regclass AND contype='c'
+       AND pg_get_constraintdef(oid) LIKE '%kind%'
+       AND pg_get_constraintdef(oid) NOT LIKE '%cve_final%';
+    IF cname IS NOT NULL THEN
+        EXECUTE 'ALTER TABLE task_reports DROP CONSTRAINT '||quote_ident(cname);
+        ALTER TABLE task_reports ADD CONSTRAINT task_reports_kind_check
+            CHECK (kind IN ('live','paused','stopped','final','cve_final'));
+    END IF;
+END $$;
+
+-- Central multi-source CVE intelligence cache (features 31-49, 64-65)
+CREATE TABLE IF NOT EXISTS cve_intel (
+    cve_id           TEXT PRIMARY KEY,
+    state            TEXT NOT NULL DEFAULT 'PUBLISHED',
+    title            TEXT NOT NULL DEFAULT '',
+    description      TEXT NOT NULL DEFAULT '',
+    cwe_ids          TEXT[] NOT NULL DEFAULT '{}',
+    cpe_uris         TEXT[] NOT NULL DEFAULT '{}',
+    ecosystems       TEXT[] NOT NULL DEFAULT '{}',
+    cvss_v31_vector  TEXT NOT NULL DEFAULT '',
+    cvss_v31_score   NUMERIC(3,1) NOT NULL DEFAULT 0,
+    cvss_v4_vector   TEXT NOT NULL DEFAULT '',
+    cvss_v4_score    NUMERIC(3,1) NOT NULL DEFAULT 0,
+    epss_score       NUMERIC(6,5) NOT NULL DEFAULT 0,
+    epss_percentile  NUMERIC(6,5) NOT NULL DEFAULT 0,
+    is_kev           BOOLEAN NOT NULL DEFAULT false,
+    kev_date_added   DATE,
+    kev_due_date     DATE,
+    kev_ransomware   TEXT NOT NULL DEFAULT '',
+    kev_action       TEXT NOT NULL DEFAULT '',
+    affected_ranges  JSONB NOT NULL DEFAULT '[]',
+    fixed_versions   JSONB NOT NULL DEFAULT '[]',
+    references_json  JSONB NOT NULL DEFAULT '[]',
+    sources          TEXT[] NOT NULL DEFAULT '{}',
+    published_at     TIMESTAMPTZ,
+    modified_at      TIMESTAMPTZ,
+    raw_meta         JSONB NOT NULL DEFAULT '{}',
+    fetched_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at       TIMESTAMPTZ NOT NULL DEFAULT (now() + interval '24 hours')
+);
+CREATE INDEX IF NOT EXISTS idx_cve_intel_kev   ON cve_intel(is_kev) WHERE is_kev;
+CREATE INDEX IF NOT EXISTS idx_cve_intel_epss  ON cve_intel(epss_score DESC);
+CREATE INDEX IF NOT EXISTS idx_cve_intel_ecos  ON cve_intel USING GIN(ecosystems);
+CREATE INDEX IF NOT EXISTS idx_cve_intel_cpes  ON cve_intel USING GIN(cpe_uris);
+
+CREATE TABLE IF NOT EXISTS cve_sync_runs (
+    id            BIGSERIAL PRIMARY KEY,
+    source        TEXT NOT NULL,
+    status        TEXT NOT NULL,
+    items_synced  INTEGER NOT NULL DEFAULT 0,
+    error         TEXT NOT NULL DEFAULT '',
+    etag          TEXT NOT NULL DEFAULT '',
+    started_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    finished_at   TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_cve_sync_runs_source ON cve_sync_runs(source, id DESC);
+
+-- Persistent SBOM documents & extracted software components (features 04, 15-16, 85-99)
+CREATE TABLE IF NOT EXISTS sbom_documents (
+    id              BIGSERIAL PRIMARY KEY,
+    task_id         BIGINT REFERENCES tasks(id) ON DELETE SET NULL,
+    asset_id        BIGINT REFERENCES assets(id) ON DELETE SET NULL,
+    name            TEXT NOT NULL,
+    format          TEXT NOT NULL,
+    spec_version    TEXT NOT NULL DEFAULT '',
+    component_count INTEGER NOT NULL DEFAULT 0,
+    sha256          TEXT NOT NULL DEFAULT '',
+    metadata        JSONB NOT NULL DEFAULT '{}',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_sbom_documents_task ON sbom_documents(task_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS asset_components (
+    id              BIGSERIAL PRIMARY KEY,
+    sbom_id         BIGINT REFERENCES sbom_documents(id) ON DELETE CASCADE,
+    task_id         BIGINT REFERENCES tasks(id) ON DELETE SET NULL,
+    asset_id        BIGINT REFERENCES assets(id) ON DELETE SET NULL,
+    ecosystem       TEXT NOT NULL DEFAULT '',
+    name            TEXT NOT NULL,
+    version         TEXT NOT NULL DEFAULT '',
+    purl            TEXT NOT NULL DEFAULT '',
+    cpe             TEXT NOT NULL DEFAULT '',
+    pkg_type        TEXT NOT NULL DEFAULT '',
+    license         TEXT NOT NULL DEFAULT '',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_asset_components_purl ON asset_components(purl) WHERE purl <> '';
+CREATE INDEX IF NOT EXISTS idx_asset_components_sbom ON asset_components(sbom_id);
+CREATE INDEX IF NOT EXISTS idx_asset_components_task ON asset_components(task_id, ecosystem);
+
+-- Normalized finding <-> CVE mapping & deduplication (features 39-41, 49, 51)
+CREATE TABLE IF NOT EXISTS finding_cves (
+    finding_id       BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+    cve_id           TEXT NOT NULL REFERENCES cve_intel(cve_id) ON DELETE RESTRICT,
+    affected_version TEXT NOT NULL DEFAULT '',
+    fixed_version    TEXT NOT NULL DEFAULT '',
+    match_source     TEXT NOT NULL DEFAULT '',
+    is_primary       BOOLEAN NOT NULL DEFAULT false,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (finding_id, cve_id)
+);
+CREATE INDEX IF NOT EXISTS idx_finding_cves_cve ON finding_cves(cve_id);
+
+-- Remediation lifecycle & tracking (features 66-77)
+CREATE TABLE IF NOT EXISTS remediation_records (
+    id                    BIGSERIAL PRIMARY KEY,
+    finding_id            BIGINT NOT NULL UNIQUE REFERENCES findings(id) ON DELETE CASCADE,
+    state                 TEXT NOT NULL DEFAULT 'open'
+                          CHECK (state IN ('open','in_progress','mitigated','patched','verified','accepted','wont_fix')),
+    owner                 TEXT NOT NULL DEFAULT '',
+    ticket_ref            TEXT NOT NULL DEFAULT '',
+    target_version        TEXT NOT NULL DEFAULT '',
+    patch_url             TEXT NOT NULL DEFAULT '',
+    patch_available       BOOLEAN NOT NULL DEFAULT false,
+    backport_status       TEXT NOT NULL DEFAULT 'unknown',
+    hardening_actions     TEXT NOT NULL DEFAULT '',
+    mitigation_steps      TEXT NOT NULL DEFAULT '',
+    compensating_controls TEXT NOT NULL DEFAULT '',
+    regression_notes      TEXT NOT NULL DEFAULT '',
+    retest_id             BIGINT REFERENCES finding_retests(id) ON DELETE SET NULL,
+    due_at                TIMESTAMPTZ,
+    patched_at            TIMESTAMPTZ,
+    verified_at           TIMESTAMPTZ,
+    updated_at            TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+DROP TRIGGER IF EXISTS trg_remediation_records_upd ON remediation_records;
+CREATE TRIGGER trg_remediation_records_upd BEFORE UPDATE ON remediation_records
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+CREATE INDEX IF NOT EXISTS idx_remediation_state ON remediation_records(state, due_at);

@@ -47,8 +47,16 @@ func TestHardeningScorecardAndProofFirstReports(t *testing.T) {
 	}
 
 	sc := BuildHardeningScorecard(fs)
-	if sc.Score >= 100 || len(sc.Domains) != 8 {
-		t.Fatalf("expected reduced score across 8 domains, got score=%d domains=%d", sc.Score, len(sc.Domains))
+	if sc.Score >= 100 || len(sc.Domains) != 10 {
+		t.Fatalf("expected reduced score across 10 domains, got score=%d domains=%d", sc.Score, len(sc.Domains))
+	}
+	cveMD := FinalCVEReportMarkdown(fs, TaskReportMeta{Kind: "cve_final", TaskTitle: "Acme CVE", GeneratedAt: now, IncludeUnverified: true})
+	if !strings.Contains(cveMD, "Final CVE Assessment Report") || !strings.Contains(cveMD, "CVSS v3.1 vs CVSS v4.0") {
+		t.Fatal("FinalCVEReportMarkdown missing required CVE matrix sections")
+	}
+	cveHTML := FinalCVEReportHTML(fs, TaskReportMeta{Kind: "cve_final", TaskTitle: "Acme CVE", GeneratedAt: now, IncludeUnverified: true})
+	if !strings.Contains(cveHTML, "FINAL CVE ASSESSMENT REPORT") || strings.Contains(cveHTML, "topsecrettoken123456") {
+		t.Fatal("FinalCVEReportHTML failed validation or leaked secret")
 	}
 	counts := ComputeTaskReportCounts(fs)
 	if counts.Total != 1 || counts.Medium != 1 || counts.UnverifiedLeads != 1 || counts.StrongProof != 1 {

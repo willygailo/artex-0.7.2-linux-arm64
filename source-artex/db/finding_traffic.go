@@ -336,6 +336,18 @@ type RecordFindingInput struct {
 	VerificationState, VerifiedBy                        string
 	PoCSteps, PoCCommand, PoCBaseline                    string
 	PoCObserved, PoCRetestCmd, HardeningSnippet          string
+	CVEIDs, CPEURIs                                      []string
+	CVSSVersionUsed, CVSSV4Vector                        string
+	CVSSV4Score, EPSSScore, EPSSPercentile               float64
+	IsKEV                                                bool
+	KEVDueDate                                           *time.Time
+	KEVRansomware                                        string
+	AutumnRiskScore                                      float64
+	AutumnPriorityTier                                   string
+	AffectedVersion, FixedVersion                        string
+	PatchAvailable                                       bool
+	Ecosystem, FalsePositiveReason, CompensatingControls string
+	ZeroDayRisk                                          bool
 }
 
 // DefaultSLAForSeverity computes the default target remediation due date from severity.
@@ -407,7 +419,17 @@ func RecordFindingTx(ctx context.Context, tx *sql.Tx, in RecordFindingInput, pre
 		fpTarget = strings.Join(parts, ",") + "|" + fpTarget
 	}
 	fp := ""
-	if in.TaskID > 0 && (strings.TrimSpace(in.VulnClass) != "" || strings.TrimSpace(in.Name) != "") {
+	cvesClean := uniqueUpperStrings(in.CVEIDs)
+	cpesClean := uniqueUpperStrings(in.CPEURIs)
+	if in.TaskID > 0 && len(cvesClean) > 0 && len(assets) > 0 {
+		idsCopy := append([]int64(nil), assets...)
+		slices.Sort(idsCopy)
+		parts := make([]string, 0, len(idsCopy))
+		for _, id := range idsCopy {
+			parts = append(parts, fmt.Sprint(id))
+		}
+		fp = FindingCVEFingerprint(strings.Join(parts, ","), cvesClean[0])
+	} else if in.TaskID > 0 && (strings.TrimSpace(in.VulnClass) != "" || strings.TrimSpace(in.Name) != "") {
 		fp = FindingFingerprint(fpTarget, in.VulnClass, "")
 	}
 	out := &RecordedFinding{SeenCount: 1}
@@ -448,7 +470,25 @@ func RecordFindingTx(ctx context.Context, tx *sql.Tx, in RecordFindingInput, pre
 				poc_baseline=CASE WHEN poc_baseline='' THEN $14 ELSE poc_baseline END,
 				poc_observed=CASE WHEN poc_observed='' THEN $15 ELSE poc_observed END,
 				poc_retest_cmd=CASE WHEN poc_retest_cmd='' THEN $16 ELSE poc_retest_cmd END,
-				hardening_snippet=CASE WHEN hardening_snippet='' THEN $17 ELSE hardening_snippet END
+				hardening_snippet=CASE WHEN hardening_snippet='' THEN $17 ELSE hardening_snippet END,
+				cve_ids=(SELECT ARRAY(SELECT DISTINCT x FROM unnest(cve_ids || $18::text[]) x WHERE x <> '' ORDER BY x)),
+				cpe_uris=(SELECT ARRAY(SELECT DISTINCT x FROM unnest(cpe_uris || $19::text[]) x WHERE x <> '' ORDER BY x)),
+				cvss_v4_vector=CASE WHEN cvss_v4_vector='' THEN $20 ELSE cvss_v4_vector END,
+				cvss_v4_score=CASE WHEN cvss_v4_score=0 THEN $21 ELSE cvss_v4_score END,
+				epss_score=GREATEST(epss_score, $22),
+				epss_percentile=GREATEST(epss_percentile, $23),
+				is_kev=is_kev OR $24,
+				kev_due_date=COALESCE(kev_due_date, $25),
+				kev_ransomware=CASE WHEN kev_ransomware='' THEN $26 ELSE kev_ransomware END,
+				autumn_risk_score=GREATEST(autumn_risk_score, $27),
+				autumn_priority_tier=CASE WHEN $27 >= autumn_risk_score AND $28 <> '' THEN $28 ELSE autumn_priority_tier END,
+				affected_version=CASE WHEN affected_version='' THEN $29 ELSE affected_version END,
+				fixed_version=CASE WHEN fixed_version='' THEN $30 ELSE fixed_version END,
+				patch_available=patch_available OR $31,
+				ecosystem=CASE WHEN ecosystem='' THEN $32 ELSE ecosystem END,
+				false_positive_reason=CASE WHEN false_positive_reason='' THEN $33 ELSE false_positive_reason END,
+				compensating_controls=CASE WHEN compensating_controls='' THEN $34 ELSE compensating_controls END,
+				zero_day_risk=zero_day_risk OR $35
 				WHERE id=$1`,
 				existID, newSev, newEv, newCount,
 				strings.TrimSpace(in.CWEID), strings.TrimSpace(in.OWASPCategory),
@@ -457,7 +497,14 @@ func RecordFindingTx(ctx context.Context, tx *sql.Tx, in RecordFindingInput, pre
 				strings.TrimSpace(in.DetectionRule),
 				strings.TrimSpace(in.PoCSteps), strings.TrimSpace(in.PoCCommand),
 				strings.TrimSpace(in.PoCBaseline), strings.TrimSpace(in.PoCObserved),
-				strings.TrimSpace(in.PoCRetestCmd), strings.TrimSpace(in.HardeningSnippet)); err != nil {
+				strings.TrimSpace(in.PoCRetestCmd), strings.TrimSpace(in.HardeningSnippet),
+				marshalStringArray(cvesClean), marshalStringArray(cpesClean), strings.TrimSpace(in.CVSSV4Vector), in.CVSSV4Score,
+				in.EPSSScore, in.EPSSPercentile, in.IsKEV, in.KEVDueDate,
+				strings.TrimSpace(in.KEVRansomware), in.AutumnRiskScore, strings.TrimSpace(in.AutumnPriorityTier),
+				strings.TrimSpace(in.AffectedVersion), strings.TrimSpace(in.FixedVersion),
+				in.PatchAvailable || strings.TrimSpace(in.FixedVersion) != "",
+				strings.TrimSpace(in.Ecosystem), strings.TrimSpace(in.FalsePositiveReason),
+				strings.TrimSpace(in.CompensatingControls), in.ZeroDayRisk); err != nil {
 				return nil, err
 			}
 			if err := AddFindingTrafficTx(tx, existID, prepared); err != nil {
@@ -524,8 +571,11 @@ VALUES($1,'finding',$2,9,'confirmed',$3) RETURNING id`, in.ExplorationID, string
 		task_id,node_id,vulnclass,name,severity,summary,evidence,worker,asset_ids,fingerprint,seen_count,
 		cwe_id,owasp_category,cvss_vector,cvss_score,attack_technique,remediation,detection_rule,
 		verification_state,verified_by,verified_at,sla_due_at,
-		poc_steps,poc_command,poc_baseline,poc_observed,poc_retest_cmd,hardening_snippet,proof_grade,proof_hash)
-VALUES(NULLIF($1,0),$2,$3,$4,$5,$6,$7,$8,$9,$10,1,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29) RETURNING id`,
+		poc_steps,poc_command,poc_baseline,poc_observed,poc_retest_cmd,hardening_snippet,proof_grade,proof_hash,
+		cve_ids,cpe_uris,cvss_version_used,cvss_v4_vector,cvss_v4_score,epss_score,epss_percentile,
+		is_kev,kev_due_date,kev_ransomware,autumn_risk_score,autumn_priority_tier,
+		affected_version,fixed_version,patch_available,ecosystem,false_positive_reason,compensating_controls,zero_day_risk)
+VALUES(NULLIF($1,0),$2,$3,$4,$5,$6,$7,$8,$9,$10,1,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47,$48) RETURNING id`,
 		in.TaskID, out.NodeID, in.VulnClass, in.Name, in.Severity, in.Summary, in.Evidence, in.Worker, string(raw), fp,
 		strings.TrimSpace(in.CWEID), strings.TrimSpace(in.OWASPCategory),
 		strings.TrimSpace(in.CVSSVector), in.CVSSScore,
@@ -535,7 +585,15 @@ VALUES(NULLIF($1,0),$2,$3,$4,$5,$6,$7,$8,$9,$10,1,$11,$12,$13,$14,$15,$16,$17,$1
 		strings.TrimSpace(in.PoCSteps), strings.TrimSpace(in.PoCCommand),
 		strings.TrimSpace(in.PoCBaseline), strings.TrimSpace(in.PoCObserved),
 		strings.TrimSpace(in.PoCRetestCmd), strings.TrimSpace(in.HardeningSnippet),
-		proofGrade, proofHash).Scan(&out.FindingID); err != nil {
+		proofGrade, proofHash,
+		marshalStringArray(cvesClean), marshalStringArray(cpesClean), strings.TrimSpace(in.CVSSVersionUsed),
+		strings.TrimSpace(in.CVSSV4Vector), in.CVSSV4Score, in.EPSSScore, in.EPSSPercentile,
+		in.IsKEV, in.KEVDueDate, strings.TrimSpace(in.KEVRansomware),
+		in.AutumnRiskScore, strings.TrimSpace(in.AutumnPriorityTier),
+		strings.TrimSpace(in.AffectedVersion), strings.TrimSpace(in.FixedVersion),
+		in.PatchAvailable || strings.TrimSpace(in.FixedVersion) != "",
+		strings.TrimSpace(in.Ecosystem), strings.TrimSpace(in.FalsePositiveReason),
+		strings.TrimSpace(in.CompensatingControls), in.ZeroDayRisk).Scan(&out.FindingID); err != nil {
 		return nil, err
 	}
 	// 在**同一事务**里登记一条推送事件：提交即保证「漏洞落库」与「推送任务存在」

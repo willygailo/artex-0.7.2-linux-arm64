@@ -81,8 +81,18 @@ var hardeningDomains = []domainMatcher{
 	},
 	{
 		name: "Supply-Chain, IaC & K8s",
-		keys: []string{"sbom", "cve", "dependency", "trivy", "syft", "semgrep", "checkov", "terraform", "kubernetes", "k8s", "docker", "container", "ci/cd", "workflow", "github actions"},
-		rec:  "Pin dependencies and CI action SHAs, run non-root containers, enforce least-privilege IAM/RBAC, and patch Critical/High CVEs.",
+		keys: []string{"sbom", "dependency", "trivy", "syft", "semgrep", "checkov", "terraform", "kubernetes", "k8s", "docker", "container", "ci/cd", "workflow", "github actions"},
+		rec:  "Pin dependencies and CI action SHAs, run non-root containers, enforce least-privilege IAM/RBAC, and verify SBOM provenance.",
+	},
+	{
+		name: "CVE Patch & KEV Hygiene",
+		keys: []string{"cve-", "kev", "epss", "zero-day", "unpatched", "outdated", "end-of-life", "eol"},
+		rec:  "Patch CISA KEV CVEs within 48h, remediate Autumn P0/P1 findings within SLA, verify distro backports, and apply compensating controls.",
+	},
+	{
+		name: "Endpoint, Network & Firmware Posture",
+		keys: []string{"firmware", "router", "firewall", "vpn", "switch", "snmp", "android", "windows", "mssql", "postgres", "mysql", "redis", "mongodb"},
+		rec:  "Track vendor PSIRT/MSRC/Android security bulletins, restrict management planes, isolate legacy firmware, and enforce least-privilege access.",
 	},
 }
 
@@ -186,6 +196,24 @@ func ComputeTaskReportCounts(fs []*db.DBFinding) db.TaskReportCounts {
 			continue
 		}
 		c.Total++
+		if f.IsKEV {
+			c.KEVCount++
+		}
+		if f.EPSSScore >= 0.70 {
+			c.EPSSHighCount++
+		}
+		if f.ZeroDayRisk {
+			c.ZeroDayCount++
+		}
+		if f.SLADueAt != nil && f.SLADueAt.Before(time.Now()) && f.Status != db.FindingFixed && f.Status != db.FindingResolved && f.Status != db.FindingFalsePositive && f.Status != db.FindingIgnored && f.Status != db.FindingDuplicate && f.Status != db.FindingRiskAccepted {
+			c.SLAOverdueCount++
+		}
+		switch strings.ToUpper(strings.TrimSpace(f.AutumnPriorityTier)) {
+		case "P0":
+			c.P0Count++
+		case "P1":
+			c.P1Count++
+		}
 		switch strings.ToLower(f.Severity) {
 		case "critical":
 			c.Critical++
@@ -235,6 +263,8 @@ func kindBannerText(kind string) string {
 		return "INTERIM REPORT — STOPPED BY OPERATOR"
 	case "final":
 		return "FINAL ASSESSMENT REPORT"
+	case "cve_final":
+		return "FINAL CVE ASSESSMENT REPORT"
 	default:
 		return "LIVE SNAPSHOT — ASSESSMENT IN PROGRESS"
 	}

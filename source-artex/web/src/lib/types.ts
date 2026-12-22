@@ -519,6 +519,25 @@ export interface Finding {
   hardening_snippet?: string;
   proof_grade?: "strong" | "moderate" | "weak" | string;
   proof_hash?: string;
+  cve_ids?: string[];
+  cpe_uris?: string[];
+  cvss_version_used?: string;
+  cvss_v4_vector?: string;
+  cvss_v4_score?: number;
+  epss_score?: number;
+  epss_percentile?: number;
+  is_kev?: boolean;
+  kev_due_date?: string;
+  kev_ransomware?: string;
+  autumn_risk_score?: number;
+  autumn_priority_tier?: string;
+  affected_version?: string;
+  fixed_version?: string;
+  patch_available?: boolean;
+  ecosystem?: string;
+  false_positive_reason?: string;
+  compensating_controls?: string;
+  zero_day_risk?: boolean;
   summary: string;
   evidence: string;
   report?: string; // 详细报告(Markdown);仅详情接口返回,列表为空
@@ -1669,12 +1688,18 @@ export interface TaskReportCounts {
   strong_proof: number;
   moderate_proof: number;
   weak_proof: number;
+  kev_count?: number;
+  epss_high_count?: number;
+  zero_day_count?: number;
+  sla_overdue_count?: number;
+  p0_count?: number;
+  p1_count?: number;
 }
 
 export interface TaskReportSummary {
   id: number;
   task_id: number;
-  kind: "live" | "paused" | "stopped" | "final" | string;
+  kind: "live" | "paused" | "stopped" | "final" | "cve_final" | string;
   title: string;
   task_status: string;
   include_unverified: boolean;
@@ -1708,4 +1733,131 @@ export interface TaskRoE {
   expires_at?: string | null;
   updated_at?: string;
   active: boolean;
+}
+
+export interface CVEIntelRecord {
+  cve_id: string;
+  state: string;
+  title: string;
+  description: string;
+  cwe_ids: string[];
+  cpe_uris: string[];
+  ecosystems: string[];
+  cvss_v31_vector: string;
+  cvss_v31_score: number;
+  cvss_v4_vector: string;
+  cvss_v4_score: number;
+  epss_score: number;
+  epss_percentile: number;
+  is_kev: boolean;
+  kev_date_added?: string;
+  kev_due_date?: string;
+  kev_ransomware?: string;
+  kev_action?: string;
+  fixed_versions?: string[];
+  sources: string[];
+  zero_day_risk?: boolean;
+  fetched_at?: string;
+}
+
+export interface CVESyncRun {
+  id: number;
+  source: string;
+  status: string;
+  items_synced: number;
+  error?: string;
+  started_at: string;
+  finished_at?: string;
+}
+
+export interface CVESyncStatus {
+  online: boolean;
+  runs: CVESyncRun[];
+  total_cves_cached: number;
+  total_kev_cached: number;
+}
+
+export interface VulnPostureStats {
+  total_findings: number;
+  total_cves_cached: number;
+  total_kev_cached: number;
+  kev_findings: number;
+  epss_high_count: number;
+  cvss_v4_count: number;
+  cvss_v31_count: number;
+  zero_day_count: number;
+  sla_overdue_count: number;
+  patch_available_count: number;
+  autumn_tiers: Record<string, number>;
+  by_ecosystem: Record<string, number>;
+  remediation_states: Record<string, number>;
+  avg_autumn_score: number;
+  top_cves: Array<{
+    cve_id: string;
+    title?: string;
+    is_kev: boolean;
+    cvss_v4_score?: number;
+    cvss_v31_score?: number;
+    epss_score?: number;
+    finding_count: number;
+    max_autumn_score?: number;
+  }>;
+}
+
+export interface SBOMDocument {
+  id: number;
+  task_id?: number;
+  asset_id?: number;
+  name: string;
+  format: string;
+  component_count: number;
+  sha256: string;
+  created_at: string;
+}
+
+export interface AssetComponent {
+  id: number;
+  sbom_id?: number;
+  ecosystem: string;
+  name: string;
+  version: string;
+  purl?: string;
+  cpe?: string;
+  pkg_type?: string;
+  license?: string;
+}
+
+export interface SBOMDiff {
+  base_id: number;
+  target_id: number;
+  added: number;
+  removed: number;
+  updated: number;
+  entries: Array<{
+    key: string;
+    name: string;
+    ecosystem: string;
+    old_version?: string;
+    new_version?: string;
+    change: string;
+  }>;
+}
+
+export interface RemediationRecord {
+  id?: number;
+  finding_id: number;
+  state: string;
+  owner?: string;
+  ticket_ref?: string;
+  target_version?: string;
+  patch_url?: string;
+  patch_available?: boolean;
+  backport_status?: string;
+  hardening_actions?: string;
+  mitigation_steps?: string;
+  compensating_controls?: string;
+  regression_notes?: string;
+  due_at?: string;
+  patched_at?: string;
+  verified_at?: string;
 }
