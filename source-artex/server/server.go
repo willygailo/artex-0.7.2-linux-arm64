@@ -742,6 +742,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/tasks/{id}/assets/{assetID}", s.detachTaskAsset)
 	mux.HandleFunc("GET /api/tasks/{id}/intent-assets", s.taskIntentAssets)
 	mux.HandleFunc("GET /api/tasks/{id}/swarm", s.taskSwarm)
+	mux.HandleFunc("GET /api/tasks/{id}/roe", s.taskRoEGet)
+	mux.HandleFunc("PUT /api/tasks/{id}/roe", s.taskRoEUpdate)
 
 	// 工作空间文件管理器（针对 workDir）
 	mux.HandleFunc("GET /api/workspace/list", s.wsList)
@@ -2213,6 +2215,17 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
 	case "csv":
 		setDownload("text/csv; charset=utf-8", "findings-"+stamp+".csv")
 		_, _ = w.Write(report.FindingsCSV(fs))
+	case "sarif":
+		blob, err := report.FindingsSARIF(fs, now)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		setDownload("application/sarif+json; charset=utf-8", "findings-"+stamp+".sarif")
+		_, _ = w.Write(blob)
+	case "html":
+		setDownload("text/html; charset=utf-8", "findings-"+stamp+".html")
+		_, _ = w.Write([]byte(report.FindingsHTML(fs, now)))
 	case "json":
 		assets := s.resolveFindingAssets(fs)
 		out := make([]FindingDTO, 0, len(fs))

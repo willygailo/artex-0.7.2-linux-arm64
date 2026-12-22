@@ -379,6 +379,18 @@ export const api = {
   // 资产覆盖图：范围内全部资产 + 连接用的根域名/公司节点，含 tested/in_scope。
   taskCoverageGraph: (id: string) => get<CoverageGraphData>(`/tasks/${id}/coverage-graph`),
   taskSwarm: (id: string) => get<import("./types").TaskSwarmStatus>(`/tasks/${id}/swarm`),
+  taskRoE: (id: string) => get<import("./types").TaskRoE>(`/tasks/${id}/roe`),
+  updateTaskRoE: (
+    id: string,
+    body: {
+      client: string;
+      auth_ref: string;
+      approver: string;
+      profile: import("./types").RoEProfile;
+      notes: string;
+      expires_at: string;
+    },
+  ) => put<import("./types").TaskRoE>(`/tasks/${id}/roe`, body),
   // 全局 llm_usage 聚合（仪表盘新版 token 视图）：按 profile 总量 + 按天分桶。
   usageStats: (days = 365) => get<UsageStats>(`/tokens/usage?days=${days}`),
   // ---- 目标管理（总览）----
@@ -560,7 +572,7 @@ export const api = {
   // exportFindings 触发发现页导出并下载文件。scope=selected 时传 ids(finding_id 列表);
   // scope=filtered 时传当前筛选(沿用 FindingQuery 的筛选字段);scope=all 忽略筛选。
   exportFindings: async (opts: {
-    format: "md-single" | "md-zip" | "csv" | "json";
+    format: "md-single" | "md-zip" | "csv" | "json" | "sarif" | "html";
     scope: "filtered" | "all" | "selected";
     filters?: Omit<FindingQuery, "page" | "pageSize">;
     ids?: string[];

@@ -1384,3 +1384,17 @@ CREATE INDEX IF NOT EXISTS idx_notification_deliveries_batch
     ON notification_deliveries(batch_id) WHERE batch_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_notification_deliveries_channel
     ON notification_deliveries(channel_id, id DESC);
+
+-- task_roe: per-task Rules of Engagement (RoE) authorization metadata.
+-- Required before a task-level exact/bounded-CIDR allow rule can override a
+-- built-in global block rule (e.g. an explicitly contracted .gov/.edu engagement).
+CREATE TABLE IF NOT EXISTS task_roe (
+    task_id    BIGINT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+    client     TEXT NOT NULL DEFAULT '',
+    auth_ref   TEXT NOT NULL DEFAULT '',
+    approver   TEXT NOT NULL DEFAULT '',
+    profile    TEXT NOT NULL DEFAULT 'standard',
+    notes      TEXT NOT NULL DEFAULT '',
+    expires_at TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

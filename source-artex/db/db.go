@@ -329,17 +329,23 @@ ON CONFLICT DO NOTHING`, r.kind, r.pattern, r.note); err != nil {
 // declares `mcps: ScopeSentry`, which only takes effect once it's made visible and
 // that MCP is enabled/configured.
 var builtinSkillVisibility = map[string][]string{
-	"api-recon":             {"auto", "pentest", "worker", "webapp-worker"},
-	"dns-audit":             {"recon-worker"},
-	"web-tls-headers":       {"recon-worker"},
-	"origin-ip-reveal":      {"recon-worker"},
-	"network-service-recon": {"service-worker"},
-	"nuclei-scan":           {"nuclei-worker"},
-	"web-content-discovery": {"webapp-worker"},
-	"api-security":          {"webapp-worker"},
-	"web-app-testing":       {"webapp-worker"},
-	"secrets-hygiene":       {"secrets-worker"},
-	"finding-evidence":      {"verifier-worker"},
+	"api-recon":              {"auto", "pentest", "worker", "webapp-worker"},
+	"dns-audit":              {"recon-worker"},
+	"web-tls-headers":        {"recon-worker"},
+	"origin-ip-reveal":       {"recon-worker"},
+	"cors-csp-audit":         {"recon-worker", "webapp-worker"},
+	"waf-cdn-hygiene":        {"recon-worker"},
+	"cloud-storage-exposure": {"recon-worker", "secrets-worker"},
+	"network-service-recon":  {"service-worker"},
+	"nuclei-scan":            {"nuclei-worker"},
+	"web-content-discovery":  {"webapp-worker"},
+	"api-security":           {"webapp-worker"},
+	"web-app-testing":        {"webapp-worker"},
+	"graphql-jwt-audit":      {"webapp-worker"},
+	"secrets-hygiene":        {"secrets-worker"},
+	"supply-chain-sbom":      {"secrets-worker", "worker"},
+	"finding-evidence":       {"verifier-worker"},
+	"executive-reporting":    {"reporter"},
 }
 
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default

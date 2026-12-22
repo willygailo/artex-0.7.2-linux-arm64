@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // 资产拦截规则的匹配/执行层。asset_intercept.go 只负责规则存储，这里负责把
@@ -69,7 +70,19 @@ func matchOne(r AssetInterceptRule, domains, ips, urls []string) (string, bool) 
 	case "fuzzy_domain":
 		lp := strings.ToLower(p)
 		for _, d := range domains {
-			if d != "" && strings.Contains(strings.ToLower(d), lp) {
+			ld := strings.ToLower(strings.TrimSpace(d))
+			if ld == "" {
+				continue
+			}
+			// Built-in leading-dot TLD rules (e.g. .gov, .edu) match on a domain
+			// boundary so unrelated hosts like my.gov-demo.com are not falsely blocked.
+			if r.Builtin && strings.HasPrefix(lp, ".") {
+				if ld == strings.TrimPrefix(lp, ".") || strings.HasSuffix(ld, lp) {
+					return d, true
+				}
+				continue
+			}
+			if strings.Contains(ld, lp) {
 				return d, true
 			}
 		}
@@ -171,27 +184,62 @@ func hasEnabledRule(rules []AssetInterceptRule) bool {
 
 // AssetGateDecision 是「先拦截后允许」闸门对一组候选串的判定结果。
 type AssetGateDecision struct {
-	Allowed bool
-	Reason  string // 被拒原因（不含资产标识）；Allowed=true 时为空
+	Allowed    bool
+	Reason     string // 被拒原因（不含资产标识）；Allowed=true 时为空
+	Overridden bool   // true when a built-in global block was bypassed under an active RoE + exact allow rule
 }
 
-// EvaluateAssetGate 执行任务级闸门判定：
-//  1. 命中任一启用的 blockRules → 拒绝（拦截原因）。
-//  2. 否则若 allowRules 存在启用项且都不命中 → 拒绝（不在允许范围）。
-//  3. 否则放行。
-//
-// allowRules 为空/无启用项时，允许闸门不生效（即不启用白名单，全部放行），
-// 避免「未配置允许规则」把所有资产挡掉。
+// EvaluateAssetGate 执行任务级闸门判定（无 RoE override）：
 func EvaluateAssetGate(blockRules, allowRules []AssetInterceptRule, domains, ips, urls []string) AssetGateDecision {
-	if rule, _, ok := MatchAssetInterceptRules(blockRules, domains, ips, urls); ok {
+	return EvaluateAssetGateWithRoE(blockRules, allowRules, nil, time.Now(), domains, ips, urls)
+}
+
+// EvaluateAssetGateWithRoE evaluates asset rules with optional task-scoped RoE override:
+//  1. Non-built-in (operator) block rules ALWAYS deny.
+//  2. Built-in global block rules (.gov/.edu) deny UNLESS the task has an active,
+//     unexpired RoE record AND an exact/bounded-CIDR enabled task allow rule matches.
+//  3. If any task-level allow rule is enabled, the asset must match at least one allow rule.
+//  4. Otherwise allow.
+func EvaluateAssetGateWithRoE(blockRules, allowRules []AssetInterceptRule, roe *TaskRoE, now time.Time, domains, ips, urls []string) AssetGateDecision {
+	var operatorBlocks, builtinBlocks []AssetInterceptRule
+	for _, r := range blockRules {
+		if !r.Enabled {
+			continue
+		}
+		if r.Builtin {
+			builtinBlocks = append(builtinBlocks, r)
+		} else {
+			operatorBlocks = append(operatorBlocks, r)
+		}
+	}
+	if rule, _, ok := MatchAssetInterceptRules(operatorBlocks, domains, ips, urls); ok {
 		return AssetGateDecision{Allowed: false, Reason: rule.Reason()}
+	}
+	overridden := false
+	if rule, _, ok := MatchAssetInterceptRules(builtinBlocks, domains, ips, urls); ok {
+		allowedByRoE := false
+		if roe.IsActive(now) {
+			var boundedAllows []AssetInterceptRule
+			for _, ar := range allowRules {
+				if IsBoundedOverrideRule(ar) {
+					boundedAllows = append(boundedAllows, ar)
+				}
+			}
+			if _, _, matched := MatchAssetInterceptRules(boundedAllows, domains, ips, urls); matched {
+				allowedByRoE = true
+				overridden = true
+			}
+		}
+		if !allowedByRoE {
+			return AssetGateDecision{Allowed: false, Reason: rule.Reason()}
+		}
 	}
 	if hasEnabledRule(allowRules) {
 		if _, _, ok := MatchAssetInterceptRules(allowRules, domains, ips, urls); !ok {
 			return AssetGateDecision{Allowed: false, Reason: "Outside the task allowlist scope; testing is not permitted"}
 		}
 	}
-	return AssetGateDecision{Allowed: true}
+	return AssetGateDecision{Allowed: true, Overridden: overridden}
 }
 
 // AssetInterceptHit 描述一个被闸门拒绝的资产（拦截命中 或 不在允许范围）。
@@ -223,6 +271,7 @@ func (s *AssetStore) CheckAssetsIntercept(taskID int64, ids []int64) ([]AssetInt
 		return nil, err
 	}
 	var allowRules []AssetInterceptRule
+	var roe *TaskRoE
 	if taskID > 0 {
 		tb, ta, err := s.TaskInterceptRulesSplit(taskID)
 		if err != nil {
@@ -230,6 +279,9 @@ func (s *AssetStore) CheckAssetsIntercept(taskID int64, ids []int64) ([]AssetInt
 		}
 		blockRules = append(blockRules, tb...)
 		allowRules = ta
+		if r, err := s.GetTaskRoE(taskID); err == nil {
+			roe = r
+		}
 	}
 	// 既无拦截规则、也无启用的允许规则 → 无需判定，全部放行。
 	if len(blockRules) == 0 && !hasEnabledRule(allowRules) {
@@ -239,10 +291,11 @@ func (s *AssetStore) CheckAssetsIntercept(taskID int64, ids []int64) ([]AssetInt
 	if err != nil {
 		return nil, err
 	}
+	now := time.Now()
 	var hits []AssetInterceptHit
 	for _, a := range assets {
 		domains, ips, urls := a.interceptCandidates()
-		if d := EvaluateAssetGate(blockRules, allowRules, domains, ips, urls); !d.Allowed {
+		if d := EvaluateAssetGateWithRoE(blockRules, allowRules, roe, now, domains, ips, urls); !d.Allowed {
 			hits = append(hits, AssetInterceptHit{Asset: a, Reason: d.Reason})
 		}
 	}

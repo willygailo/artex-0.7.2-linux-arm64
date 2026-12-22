@@ -20,6 +20,7 @@ import {
   XIcon,
 } from "lucide-react";
 
+import { RoECard } from "@/components/roe-card";
 import { StatusBadge } from "@/components/status-badge";
 import { SwarmStatusCard } from "@/components/swarm-status-card";
 import { Button } from "@/components/ui/button";
@@ -949,6 +950,9 @@ export function OverviewTab({ taskId }: { taskId: string }) {
 
       {/* Swarm Specialists */}
       {task?.id ? <SwarmStatusCard taskId={task.id} /> : null}
+
+      {/* Authorization & RoE */}
+      {task?.id ? <RoECard taskId={task.id} /> : null}
 
       {/* Work set */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">

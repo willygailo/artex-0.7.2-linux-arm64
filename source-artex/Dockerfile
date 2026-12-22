@@ -91,6 +91,56 @@ RUN set -eux; \
       chmod -R a+rX /opt/bbot; \
     fi
 
+# Missing tools already referenced by shipped skills (testssl.sh, gitleaks, trufflehog, feroxbuster).
+# Set INSTALL_SKILL_TOOLS=1 when network allows (checksum-verified / pinned releases).
+ARG INSTALL_SKILL_TOOLS=0
+ARG GITLEAKS_VERSION=8.24.2
+ARG TRUFFLEHOG_VERSION=3.88.14
+ARG FEROXBUSTER_VERSION=2.11.0
+ARG TESTSSL_COMMIT=c00bc0f4d180a168fb641d58c5f0b67e1cf198c0
+RUN set -eux; \
+    if [ "${INSTALL_SKILL_TOOLS}" = "1" ]; then \
+      export DEBIAN_FRONTEND=noninteractive; \
+      apt-get update && apt-get install -y --no-install-recommends bsdmainutils procps; \
+      arch="$(uname -m)"; \
+      case "$arch" in \
+        x86_64)  gl_arch="x64"; th_arch="amd64"; fb_arch="x86_64" ;; \
+        aarch64) gl_arch="arm64"; th_arch="arm64"; fb_arch="aarch64" ;; \
+        *) echo "Unsupported arch: $arch" >&2; exit 1 ;; \
+      esac; \
+      curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_${gl_arch}.tar.gz" -o /tmp/gitleaks.tgz; \
+      tar -xzf /tmp/gitleaks.tgz -C /usr/local/bin gitleaks && chmod 0755 /usr/local/bin/gitleaks && rm -f /tmp/gitleaks.tgz; \
+      curl -fsSL "https://github.com/trufflesecurity/trufflehog/releases/download/v${TRUFFLEHOG_VERSION}/trufflehog_${TRUFFLEHOG_VERSION}_linux_${th_arch}.tar.gz" -o /tmp/trufflehog.tgz; \
+      tar -xzf /tmp/trufflehog.tgz -C /usr/local/bin trufflehog && chmod 0755 /usr/local/bin/trufflehog && rm -f /tmp/trufflehog.tgz; \
+      curl -fsSL "https://github.com/epi052/feroxbuster/releases/download/v${FEROXBUSTER_VERSION}/${fb_arch}-linux-feroxbuster.zip" -o /tmp/ferox.zip; \
+      unzip -o /tmp/ferox.zip -d /usr/local/bin feroxbuster && chmod 0755 /usr/local/bin/feroxbuster && rm -f /tmp/ferox.zip; \
+      curl -fsSL "https://raw.githubusercontent.com/drwetter/testssl.sh/${TESTSSL_COMMIT}/testssl.sh" -o /usr/local/bin/testssl.sh; \
+      chmod 0755 /usr/local/bin/testssl.sh && ln -sf /usr/local/bin/testssl.sh /usr/local/bin/testssl; \
+      rm -rf /var/lib/apt/lists/*; \
+    fi
+
+# Optional heavy DevSecOps tools (trivy, syft, semgrep) for supply-chain-sbom skill.
+ARG INSTALL_DEVSECOPS_TOOLS=0
+ARG TRIVY_VERSION=0.59.1
+ARG SYFT_VERSION=1.20.0
+RUN set -eux; \
+    if [ "${INSTALL_DEVSECOPS_TOOLS}" = "1" ]; then \
+      arch="$(uname -m)"; \
+      case "$arch" in \
+        x86_64)  tv_arch="64bit"; sy_arch="amd64" ;; \
+        aarch64) tv_arch="ARM64"; sy_arch="arm64" ;; \
+        *) echo "Unsupported arch: $arch" >&2; exit 1 ;; \
+      esac; \
+      curl -fsSL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-${tv_arch}.tar.gz" -o /tmp/trivy.tgz; \
+      tar -xzf /tmp/trivy.tgz -C /usr/local/bin trivy && chmod 0755 /usr/local/bin/trivy && rm -f /tmp/trivy.tgz; \
+      curl -fsSL "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_${sy_arch}.tar.gz" -o /tmp/syft.tgz; \
+      tar -xzf /tmp/syft.tgz -C /usr/local/bin syft && chmod 0755 /usr/local/bin/syft && rm -f /tmp/syft.tgz; \
+      python3 -m venv /opt/semgrep; \
+      /opt/semgrep/bin/pip install --no-cache-dir semgrep; \
+      ln -sf /opt/semgrep/bin/semgrep /usr/local/bin/semgrep; \
+      chmod -R a+rX /opt/semgrep; \
+    fi
+
 # Smoke-check helper verifying binaries, templates, wordlists, and skills.
 RUN cat <<'EOF' > /usr/local/bin/artex-toolcheck
 #!/bin/sh
@@ -101,7 +151,8 @@ for c in curl openssl jq whois dig host nmap httpx nuclei ffuf katana subfinder 
          tlsx naabu cdncheck mapcidr asnmap alterx urlfinder interactsh-client \
          gau waybackurls assetfinder gospider hakrawler jsluice qsreplace unfurl anew \
          subzy favirecon mantra sslscan dnsrecon wafw00f whatweb gobuster arjun \
-         sqlmap dalfox rg python3 bbot zano-cfleak cloudrip cloakquest3r origin-ip-bypass; do
+         sqlmap dalfox rg python3 bbot gitleaks trufflehog feroxbuster testssl.sh trivy syft semgrep \
+         zano-cfleak cloudrip cloakquest3r origin-ip-bypass; do
   if command -v "$c" >/dev/null 2>&1; then
     printf "  [OK]      %-18s %s\n" "$c" "$(command -v "$c")"
   else

@@ -33,18 +33,55 @@ type roleWorkerMap struct {
 	workers map[string]int // worker name -> active count
 }
 
-func roleMaxConcurrent(role string) int {
+func roleMaxConcurrentForProfile(role, profile string) int {
+	switch profile {
+	case "conservative":
+		switch role {
+		case "recon-worker":
+			return 2
+		case "service-worker", "nuclei-worker", "webapp-worker", "secrets-worker", "verifier-worker":
+			return 1
+		}
+	case "thorough":
+		switch role {
+		case "recon-worker":
+			return 5
+		case "service-worker", "nuclei-worker", "verifier-worker":
+			return 2
+		case "webapp-worker", "secrets-worker":
+			return 3
+		}
+	}
 	if sr, ok := agent.LookupSwarmRole(role); ok && sr.MaxConcurrent > 0 {
 		return sr.MaxConcurrent
 	}
 	return 0 // generic "worker": bounded only by the task's total worker pool
 }
 
+func roleMaxConcurrent(role string) int {
+	return roleMaxConcurrentForProfile(role, "standard")
+}
+
+func (e *Engine) taskProfile(taskID string) string {
+	if e.m == nil || e.m.assets == nil {
+		return "standard"
+	}
+	var id int64
+	if err := json.Unmarshal([]byte(taskID), &id); err != nil || id <= 0 {
+		return "standard"
+	}
+	roe, err := e.m.assets.GetTaskRoE(id)
+	if err != nil || roe == nil || roe.Profile == "" {
+		return "standard"
+	}
+	return roe.Profile
+}
+
 func (e *Engine) tryAcquireRoleSlot(taskID, role, workerName string) bool {
 	if role == "" {
 		role = "worker"
 	}
-	capLimit := roleMaxConcurrent(role)
+	capLimit := roleMaxConcurrentForProfile(role, e.taskProfile(taskID))
 	e.roleMu.Lock()
 	defer e.roleMu.Unlock()
 	if e.roleActive == nil {
@@ -103,13 +140,14 @@ func (e *Engine) SwarmSnapshot(t *Task) SwarmTaskSnapshot {
 	roles := agent.SwarmRoles()
 	snaps := make([]SwarmRoleSnapshot, 0, len(roles)+1)
 	idx := make(map[string]int, len(roles)+1)
+	profile := e.taskProfile(t.ID)
 	for _, r := range roles {
 		idx[r.Key] = len(snaps)
 		snaps = append(snaps, SwarmRoleSnapshot{
 			Key:           r.Key,
 			Name:          r.Name,
 			Description:   r.Description,
-			MaxConcurrent: r.MaxConcurrent,
+			MaxConcurrent: roleMaxConcurrentForProfile(r.Key, profile),
 			Workers:       []string{},
 		})
 	}

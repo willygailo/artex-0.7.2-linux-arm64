@@ -1628,3 +1628,17 @@ export interface TaskSwarmStatus {
   total_workers: number;
   roles: SwarmRoleStatus[];
 }
+
+export type RoEProfile = "conservative" | "standard" | "thorough";
+
+export interface TaskRoE {
+  task_id: number;
+  client?: string;
+  auth_ref?: string;
+  approver?: string;
+  profile: RoEProfile;
+  notes?: string;
+  expires_at?: string | null;
+  updated_at?: string;
+  active: boolean;
+}
