@@ -54,3 +54,7 @@ source-artex/web/out/
 
 # Local offline Docker build staging directory (binaries, templates, sqlmap)
 .docker-staging/
+
+# Raw local research files (keep only curated AI-memory.md tracked)
+Memory-Research-Autumn/*
+!Memory-Research-Autumn/AI-memory.md

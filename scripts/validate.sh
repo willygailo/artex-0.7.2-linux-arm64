@@ -85,7 +85,7 @@ if python3 - "$ROOT_DIR" <<'PY'
 import pathlib, re, sys
 
 root = pathlib.Path(sys.argv[1])
-docs = ["README.md", "MAINTAINER.md", "W-Instalition.md", "Docker-Run.md", "full-clean.md", "Prompt.md", "wordlists/README.md"]
+docs = ["README.md", "MAINTAINER.md", "W-Instalition.md", "Docker-Run.md", "full-clean.md", "Prompt.md", "wordlists/README.md", "Memory-Research-Autumn/AI-memory.md"]
 link_re = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 
 bad = 0

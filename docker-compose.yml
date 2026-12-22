@@ -128,6 +128,7 @@ services:
       - ./data/keys:/app/keys
       - ./skills:/app/skills:ro
       - ./wordlists:/opt/wordlists:ro
+      - ./Memory-Research-Autumn/AI-memory.md:/opt/knowledge/AI-memory.md:ro
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS --max-time 3 http://127.0.0.1:8787/ >/dev/null || exit 1"]
       interval: 15s

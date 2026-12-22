@@ -89,7 +89,7 @@ All host ports bind to `127.0.0.1` by default (`ARTEX_BIND_ADDR`).
   - `INSTALL_ORIGIN_IP_TOOLS=1` *(default `0`)*: `zano-cfleak`, `cloudrip`, `cloakquest3r`, `origin-ip-bypass`
   - `INCLUDE_BBOT=1` *(default `0`)*: `bbot`
   - `REQUIRE_TOOL_SHA256=1` *(default `0`)*: fail closed if any enabled optional tool download lacks a SHA-256 pin
-- **Assets**: `nuclei-templates`, `sqlmap`, and [`wordlists/`](wordlists/) (**5,123** priority-ordered curated entries / 47.5 KB across `common.txt`, `api.txt`, `subdomains.txt`, `params.txt`, exposed via `WORDLISTS_DIR` & `FFUF_WORDLISTS_DIR`, plus `fetch-seclists.sh` with `--verify-local`, `--only`, `--refresh`, and `--clean-cache`).
+- **Assets**: `nuclei-templates`, `sqlmap`, [`wordlists/`](wordlists/) (**5,123** priority-ordered curated entries / 47.5 KB across `common.txt`, `api.txt`, `subdomains.txt`, `params.txt`, exposed via `WORDLISTS_DIR` & `FFUF_WORDLISTS_DIR`, plus `fetch-seclists.sh` with `--verify-local`, `--only`, `--refresh`, and `--clean-cache`), and [`Memory-Research-Autumn/AI-memory.md`](Memory-Research-Autumn/AI-memory.md) (read-only reference index mounted at `/opt/knowledge/AI-memory.md:ro`).
 
 ### 36 skills ([`skills/`](skills/))
 
