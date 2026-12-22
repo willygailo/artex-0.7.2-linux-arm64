@@ -84,11 +84,12 @@ All host ports bind to `127.0.0.1` by default (`ARTEX_BIND_ADDR`).
 - **Optional build packs** (set as build args; [W-Instalition.md](W-Instalition.md) enables the
   first three packs for **54** tools):
   - `INSTALL_SKILL_TOOLS=1`: `gitleaks` `8.24.2`, `trufflehog` `3.88.14`, `feroxbuster` `2.11.0`, `testssl.sh` `3.2.5` (optional `GITLEAKS_SHA256`, `TRUFFLEHOG_SHA256`, `FEROXBUSTER_SHA256`, `TESTSSL_SHA256`)
-  - `INSTALL_DEVSECOPS_TOOLS=1`: `trivy` `0.77.0`, `syft` `1.20.0`, `semgrep`
+  - `INSTALL_DEVSECOPS_TOOLS=1`: `trivy` `0.77.0`, `syft` `1.20.0`, `semgrep` (optional `TRIVY_SHA256`, `SYFT_SHA256`)
   - `INSTALL_CLOUD_IAC_TOOLS=1`: `checkov`, `osv-scanner` `1.9.2`, `grpcurl` `1.9.2`, `websocat` `1.14.0` (optional `OSV_SCANNER_SHA256`, `GRPCURL_SHA256`, `WEBSOCAT_SHA256`)
-  - `INSTALL_ORIGIN_IP_TOOLS=1` *(Compose default `1`, Dockerfile default `0`)*: `zano-cfleak`, `cloudrip`, `cloakquest3r`, `origin-ip-bypass`
+  - `INSTALL_ORIGIN_IP_TOOLS=1` *(default `0`)*: `zano-cfleak`, `cloudrip`, `cloakquest3r`, `origin-ip-bypass`
   - `INCLUDE_BBOT=1` *(default `0`)*: `bbot`
-- **Assets**: `nuclei-templates`, `sqlmap`, and [`wordlists/`](wordlists/) (`api.txt`, `common.txt`, `params.txt`, `subdomains.txt`, `fetch-seclists.sh`).
+  - `REQUIRE_TOOL_SHA256=1` *(default `0`)*: fail closed if any enabled optional tool download lacks a SHA-256 pin
+- **Assets**: `nuclei-templates`, `sqlmap`, and [`wordlists/`](wordlists/) (**5,123** priority-ordered curated entries / 47.5 KB across `common.txt`, `api.txt`, `subdomains.txt`, `params.txt`, exposed via `WORDLISTS_DIR` & `FFUF_WORDLISTS_DIR`, plus `fetch-seclists.sh` with `--verify-local`, `--only`, `--refresh`, and `--clean-cache`).
 
 ### 36 skills ([`skills/`](skills/))
 
@@ -273,11 +274,11 @@ All root helper scripts live in `scripts/` (root `update.sh`, `start.sh`, `insta
 
 | Command | What it does |
 | :--- | :--- |
-| [`./scripts/ops.sh`](scripts/ops.sh) `doctor` | Checks `.env` perms, skills count, Compose config, container status, `artex` UID, UI HTTP codes (`:8787`, `:8082`), and runs `validate.sh` |
-| [`./scripts/ops.sh`](scripts/ops.sh) `backup` | Saves verified backups of `artex-postgres`, `./data/keys/`, and running `scopesentry-mongodb` into `./backups/` |
-| [`./scripts/swarm-smoke.sh`](scripts/swarm-smoke.sh) | Verifies `artex` health, UI `:8787`, `≥ 36` skills, all 15 seeded Swarm agents, `artex-toolcheck`, and optional `artex-lab-target` |
+| [`./scripts/ops.sh`](scripts/ops.sh) `doctor` | Checks `.env`/`data/keys` perms, skills count, Compose configs (incl. `lab`), containers, `artex` UID/`jwt.key`, MCP rows, UI HTTP codes (`:8787`, `:8082`), and runs `validate.sh` |
+| [`./scripts/ops.sh`](scripts/ops.sh) `backup` | Saves verified backups of `artex-postgres`, `./data/keys/`, `./data/artex/` (`--no-artex-data` skips), and running `scopesentry-mongodb` into `./backups/` (`--keep N` rotates) |
+| [`./scripts/swarm-smoke.sh`](scripts/swarm-smoke.sh) | Verifies all active stack containers are healthy, `artex` `uid=10001` + `jwt.key`, UIs (`:8787`, `:8082`), internal MCPs, `≥ 36` skills, all 15 seeded Swarm agents, `artex-toolcheck`, and optional `artex-lab-target` |
 | [`./scripts/stage-tools.sh`](scripts/stage-tools.sh) | Compiles `source-artex/` and stages Linux binaries, `nuclei-templates`, and `sqlmap` into `.docker-staging/` (`--with-frontend`, `--binary-only`) |
-| [`./scripts/validate.sh`](scripts/validate.sh) | Validates shell syntax, all 36 `SKILL.md` frontmatters, root doc links, git hygiene, and unified + legacy Compose files |
+| [`./scripts/validate.sh`](scripts/validate.sh) | Validates shell syntax (incl. `swarm-smoke.sh`), all 36 `SKILL.md` frontmatters, wordlist hygiene, root doc links (incl. `Prompt.md`, `full-clean.md`, `wordlists/README.md`), git hygiene, and unified + `lab` + legacy Compose files |
 
 ### Rebuild after code changes
 

@@ -31,6 +31,32 @@ jobs:
           go-version-file: source-artex/go.mod
           cache-dependency-path: source-artex/go.sum
 
-      - name: Run source-artex unit tests (non-DB packages)
+      - name: Run source-artex unit tests (non-integration packages)
         working-directory: source-artex
-        run: go test ./config ./agent ./guard ./intercept ./llmpool ./llmrec ./mcphttp ./notify ./report ./selfupdate ./sidequestion ./traffic ./cmd/...
+        run: go test ./ingest ./evidence ./db ./config ./agent ./guard ./intercept ./llmpool ./llmrec ./mcphttp ./notify ./report ./selfupdate ./sidequestion ./traffic ./cmd/...
+
+  web-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: source-artex/web/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: source-artex/web
+        run: npm ci
+
+      - name: TypeScript typecheck
+        working-directory: source-artex/web
+        run: npx tsc --noEmit
+
+      - name: Biome check (advisory — pre-existing backlog)
+        working-directory: source-artex/web
+        continue-on-error: true
+        run: npm run check

@@ -14,7 +14,7 @@ warn() { printf '\033[1;33m[WARN]\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31m[FAIL]\033[0m %s\n' "$*" >&2; errors=$((errors + 1)); }
 
 echo "=== 1. Shell script syntax (bash -n / sh -n) ==="
-for s in scripts/ops.sh wordlists/fetch-seclists.sh scripts/validate.sh scripts/stage-tools.sh; do
+for s in scripts/ops.sh scripts/swarm-smoke.sh wordlists/fetch-seclists.sh scripts/validate.sh scripts/stage-tools.sh; do
   if bash -n "$s"; then
     pass "bash -n $s"
   else
@@ -72,12 +72,20 @@ else
 fi
 
 echo
-echo "=== 3. Relative Markdown links ==="
+echo "=== 3. Wordlist hygiene (fetch-seclists.sh --verify-local) ==="
+if ./wordlists/fetch-seclists.sh --verify-local; then
+  pass "Bundled wordlists hygiene valid"
+else
+  fail "Bundled wordlists hygiene check failed"
+fi
+
+echo
+echo "=== 4. Relative Markdown links ==="
 if python3 - "$ROOT_DIR" <<'PY'
 import pathlib, re, sys
 
 root = pathlib.Path(sys.argv[1])
-docs = ["README.md", "MAINTAINER.md", "W-Instalition.md", "Docker-Run.md", "prompt.md"]
+docs = ["README.md", "MAINTAINER.md", "W-Instalition.md", "Docker-Run.md", "full-clean.md", "Prompt.md", "wordlists/README.md"]
 link_re = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 
 bad = 0
@@ -110,7 +118,7 @@ else
 fi
 
 echo
-echo "=== 4. Git hygiene (no tracked secrets/runtime data) ==="
+echo "=== 5. Git hygiene (no tracked secrets/runtime data) ==="
 if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   tracked_bad="$(git ls-files | grep -E '(^|/)\.env$|^artex-docker/keys/|^artex-docker/data/|^scopesentry-docker/data/|^source-artex/data/|^source-artex/dist/|^backups/|\.pem$|\.key$|^W-skills\.zip$|^ARTEX-main\.zip$' || true)"
   if [[ -n "$tracked_bad" ]]; then
@@ -124,7 +132,7 @@ else
 fi
 
 echo
-echo "=== 5. Docker Compose validation ==="
+echo "=== 6. Docker Compose validation ==="
 if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
   if [[ -f docker-compose.yml ]]; then
     if (
@@ -133,6 +141,9 @@ if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; 
       export MONGO_INITDB_ROOT_PASSWORD=validate-placeholder
       export REDIS_PASSWORD=validate-placeholder
       docker compose -f docker-compose.yml --profile browser --profile scopesentry --profile scan config --quiet
+      if [[ -f docker-compose.lab.yml ]]; then
+        docker compose -f docker-compose.yml -f docker-compose.lab.yml --profile browser --profile scopesentry --profile scan --profile lab config --quiet
+      fi
     ); then
       pass "Unified root docker-compose.yml valid (all profiles)"
     else

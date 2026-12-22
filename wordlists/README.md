@@ -11,29 +11,32 @@ SecLists at runtime.
 | `subdomains.txt` | vhost fuzz (`Host: FUZZ.target`) | `/opt/wordlists/subdomains.txt` | `./wordlists/subdomains.txt` |
 | `params.txt` | parameter names (`?FUZZ=test`) | `/opt/wordlists/params.txt` | `./wordlists/params.txt` |
 
-`WORDLISTS_DIR` / `FFUF_WORDLISTS_DIR` point at `/opt/wordlists` in the image.
+`WORDLISTS_DIR` and `FFUF_WORDLISTS_DIR` are set to `/opt/wordlists` in both
+`source-artex/Dockerfile` and `source-artex/Dockerfile.from-source`.
 When running locally (no Docker), the same files are at `./wordlists/`.
 
 ## Image footprint and licenses
 
 The 4 bundled wordlists are curated in-house for ARTEX (not redistributed
-third-party files) and are licensed under **AGPL-3.0** (same as ARTEX):
+third-party files), priority-ordered (highest-signal exposures in the first 200
+lines of `common.txt` for fast `head -n 200` passes), and licensed under
+**AGPL-3.0** (same as ARTEX):
 
 | File | Entries | Size (bytes) | License | Source |
 |---|---:|---:|---|---|
-| `common.txt` | 391 | 3,091 | AGPL-3.0 | ARTEX curated |
-| `api.txt` | 964 | 10,121 | AGPL-3.0 | ARTEX curated |
-| `subdomains.txt` | 453 | 3,160 | AGPL-3.0 | ARTEX curated |
-| `params.txt` | 949 | 9,641 | AGPL-3.0 | ARTEX curated |
-| **Wordlists subtotal** | **2,757** | **26,013** | | |
+| `common.txt` | 1,059 | 10,772 | AGPL-3.0 | ARTEX curated |
+| `api.txt` | 1,126 | 11,651 | AGPL-3.0 | ARTEX curated |
+| `subdomains.txt` | 1,557 | 13,078 | AGPL-3.0 | ARTEX curated |
+| `params.txt` | 1,381 | 11,978 | AGPL-3.0 | ARTEX curated |
+| **Wordlists subtotal** | **5,123** | **47,479** | | |
 
 The list files hold entries only, with no comment header: ffuf reads every line,
 including a `#` line, as a word to try.
 
 `Dockerfile` (`COPY wordlists/ /opt/wordlists/`) also copies `fetch-seclists.sh`
-(~17 KB, AGPL-3.0) and this `README.md` (~7 KB, AGPL-3.0); `.dockerignore`
-excludes `.cache/`, `upstream/`, and `seclists/`. Total added to the Docker
-image is **~50 KB** (26,013 bytes of wordlists).
+(~22 KB, AGPL-3.0) and this `README.md` (~8 KB, AGPL-3.0); `.dockerignore`
+excludes `wordlists/.cache`, `wordlists/upstream`, and `wordlists/seclists`.
+Total added to the Docker image is **~78 KB** (47,479 bytes of wordlists).
 
 ### On-demand upstream licenses (`fetch-seclists.sh`)
 
@@ -89,12 +92,21 @@ chrislockard/api_wordlist — merged per bucket with an order-preserving
 **unique check**:
 
 ```bash
-./wordlists/fetch-seclists.sh --list    # inventory with sizes, no download
-./wordlists/fetch-seclists.sh --check   # HEAD-check every URL, no download
-./wordlists/fetch-seclists.sh --small   # fast tier, default (<1 MB)
-./wordlists/fetch-seclists.sh --medium  # standard engagement tier (~55 MB)
-./wordlists/fetch-seclists.sh --full    # deep tier (~400 MB: best-dns, 2m-subs, OLFA short, dir-list-big)
+./wordlists/fetch-seclists.sh --list          # inventory with sizes, no download
+./wordlists/fetch-seclists.sh --check         # HEAD-check every URL (follows redirects)
+./wordlists/fetch-seclists.sh --verify-local  # offline hygiene audit of bundled (+ upstream) lists
+./wordlists/fetch-seclists.sh --small         # fast tier, default (<1 MB)
+./wordlists/fetch-seclists.sh --medium        # standard engagement tier (~55 MB)
+./wordlists/fetch-seclists.sh --full          # deep tier (~400 MB: best-dns, 2m-subs, OLFA short, dir-list-big)
+
+# Optional modifiers (combine with --small / --medium / --full):
+./wordlists/fetch-seclists.sh --medium --only content,api  # fetch/merge selected buckets only
+./wordlists/fetch-seclists.sh --medium --refresh           # bypass verified .cache reuse and re-download
+./wordlists/fetch-seclists.sh --full --clean-cache         # delete .cache/<tier> after successful merge
 ```
+
+Cached files in `wordlists/.cache/<tier>/` whose SHA-256 already matches the
+pinned hash are reused automatically unless `--refresh` is passed.
 
 | Tier | Content | API | DNS | Params |
 |---|---|---|---|---|

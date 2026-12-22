@@ -3,8 +3,8 @@
 # Zero GitHub/GHCR upstream calls — provides verified backups and health checks.
 #
 # Usage:
-#   ./scripts/ops.sh doctor   # check .env perms, skills, Compose, containers, UID, UIs & validate.sh
-#   ./scripts/ops.sh backup   # verified dump of artex-postgres, data/keys/, and ScopeSentry MongoDB
+#   ./scripts/ops.sh doctor                                  # health, .env perms, Compose (incl. lab), UID, jwt.key, MCPs, UIs & validate.sh
+#   ./scripts/ops.sh backup [--no-artex-data] [--keep <N>]   # verified dump of artex-postgres, data/keys/, data/artex/, and ScopeSentry MongoDB
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -34,7 +34,44 @@ verify_archive() {
   esac
 }
 
+prune_old_backups() {
+  local keep="$1"
+  local dirs=() d remove_count i
+  [[ "$keep" -gt 0 ]] || return 0
+  [[ -d "$BACKUP_ROOT" ]] || return 0
+  while IFS= read -r d; do
+    [[ -n "$d" ]] && dirs+=("$d")
+  done < <(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*-[0-9]*' | sort)
+  if [[ "${#dirs[@]}" -le "$keep" ]]; then
+    return 0
+  fi
+  remove_count=$(( ${#dirs[@]} - keep ))
+  for ((i = 0; i < remove_count; i++)); do
+    rm -rf "${dirs[$i]}"
+    log "Pruned old backup: ${dirs[$i]}"
+  done
+}
+
 cmd_backup() {
+  local include_artex_data=1 keep=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --no-artex-data) include_artex_data=0 ;;
+      --keep)
+        shift
+        [[ $# -gt 0 && "$1" =~ ^[1-9][0-9]*$ ]] || { err "--keep requires a positive integer"; exit 2; }
+        keep="$1"
+        ;;
+      --keep=*)
+        keep="${1#--keep=}"
+        [[ "$keep" =~ ^[1-9][0-9]*$ ]] || { err "--keep requires a positive integer"; exit 2; }
+        ;;
+      -h|--help) usage; exit 0 ;;
+      *) err "Unknown backup option: $1"; usage; exit 2 ;;
+    esac
+    shift
+  done
+
   need_cmd docker
   local ts dest pg_user pg_db pg_cid mongo_cid mongo_user mongo_pass helper_img
   ts="$(date +%Y%m%d-%H%M%S)"
@@ -56,11 +93,12 @@ cmd_backup() {
     warn "artex-postgres is not running; skipping DB dump."
   fi
 
+  helper_img=""
+  if [[ -n "$pg_cid" ]]; then
+    helper_img="$(docker inspect --format '{{.Image}}' "$pg_cid" 2>/dev/null || echo '')"
+  fi
+
   if [[ -d "$ROOT_DIR/data/keys" ]]; then
-    helper_img=""
-    if [[ -n "$pg_cid" ]]; then
-      helper_img="$(docker inspect --format '{{.Image}}' "$pg_cid" 2>/dev/null || echo '')"
-    fi
     if [[ -n "$helper_img" ]]; then
       log "Backing up data/keys/ (read-only helper container)..."
       docker run --rm -v "$ROOT_DIR/data/keys:/from:ro" "$helper_img" \
@@ -73,6 +111,25 @@ cmd_backup() {
     fi
   else
     warn "No data/keys directory found; skipping key archive."
+  fi
+
+  if [[ "$include_artex_data" == "1" ]]; then
+    if [[ -d "$ROOT_DIR/data/artex" ]]; then
+      if [[ -n "$helper_img" ]]; then
+        log "Backing up data/artex/ (read-only helper container)..."
+        docker run --rm -v "$ROOT_DIR/data/artex:/from:ro" "$helper_img" \
+          tar -czf - -C /from . > "$dest/artex-data.tar.gz"
+        chmod 600 "$dest/artex-data.tar.gz"
+        verify_archive "$dest/artex-data.tar.gz"
+        ok "Verified artex-data.tar.gz"
+      else
+        warn "Could not resolve local Postgres image to archive data/artex/; start ARTEX first."
+      fi
+    else
+      log "No data/artex directory found; skipping runtime data archive."
+    fi
+  else
+    log "Skipping data/artex/ (--no-artex-data)."
   fi
 
   mongo_cid="$(docker ps -q -f name='^scopesentry-mongodb$' 2>/dev/null || true)"
@@ -96,6 +153,10 @@ cmd_backup() {
     log "scopesentry-mongodb not running; skipping mongodump."
   fi
 
+  if [[ "$keep" -gt 0 ]]; then
+    prune_old_backups "$keep"
+  fi
+
   ok "Backup complete: $dest"
   ls -lh "$dest"
 }
@@ -103,6 +164,10 @@ cmd_backup() {
 cmd_doctor() {
   log "ARTEX Unified Doctor"
   echo "  arch: $(uname -m)"
+
+  local pg_user pg_db
+  pg_user="artex"
+  pg_db="artex"
 
   if [[ -f "$ENV_FILE" ]]; then
     local perms
@@ -115,10 +180,24 @@ cmd_doctor() {
     local u_ver u_prof
     u_ver="$(read_env_value "$ENV_FILE" "ARTEX_VERSION")"
     u_prof="$(read_env_value "$ENV_FILE" "COMPOSE_PROFILES")"
+    pg_user="$(read_env_value "$ENV_FILE" "POSTGRES_USER")"; pg_user="${pg_user:-artex}"
+    pg_db="$(read_env_value "$ENV_FILE" "POSTGRES_DB")";     pg_db="${pg_db:-artex}"
     echo "  ARTEX_VERSION=${u_ver:-0.3.15-unified}"
     echo "  COMPOSE_PROFILES=${u_prof:-<core only>}"
   else
     warn "Root .env not found (copy .env.example to .env and chmod 600 .env)"
+  fi
+
+  if [[ -d "$ROOT_DIR/data/keys" ]]; then
+    local k_perms
+    k_perms="$(stat -c '%a' "$ROOT_DIR/data/keys" 2>/dev/null || stat -f '%Lp' "$ROOT_DIR/data/keys" 2>/dev/null || echo '?')"
+    if [[ "$k_perms" == "700" ]]; then
+      ok "data/keys permissions: 700"
+    else
+      warn "data/keys permissions: $k_perms (recommend chmod 700 data/keys)"
+    fi
+  else
+    warn "data/keys directory not found"
   fi
 
   local skill_count
@@ -128,8 +207,14 @@ cmd_doctor() {
   if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     ok "Docker daemon reachable"
     (cd "$ROOT_DIR" && docker compose --profile browser --profile scopesentry --profile scan config --quiet) \
-      && ok "Unified docker-compose.yml valid (all profiles)" \
+      && ok "Unified docker-compose.yml valid (browser/scopesentry/scan)" \
       || err "Unified docker-compose.yml invalid"
+
+    if [[ -f "$ROOT_DIR/docker-compose.lab.yml" ]]; then
+      (cd "$ROOT_DIR" && docker compose -f docker-compose.yml -f docker-compose.lab.yml --profile browser --profile scopesentry --profile scan --profile lab config --quiet) \
+        && ok "Unified docker-compose.lab.yml overlay valid (lab)" \
+        || err "Unified docker-compose.lab.yml overlay invalid"
+    fi
 
     echo
     log "Container status:"
@@ -137,7 +222,21 @@ cmd_doctor() {
 
     if docker ps -q -f name='^artex$' >/dev/null 2>&1 && [[ -n "$(docker ps -q -f name='^artex$')" ]]; then
       echo "  artex uid: $(docker exec artex id -u 2>/dev/null || echo '?')"
+      if docker exec artex test -s /app/keys/jwt.key 2>/dev/null; then
+        ok "Persistent /app/keys/jwt.key present"
+      else
+        warn "/app/keys/jwt.key missing or empty inside artex"
+      fi
     fi
+
+    if docker ps -q -f name='^artex-postgres$' >/dev/null 2>&1 && [[ -n "$(docker ps -q -f name='^artex-postgres$')" ]]; then
+      echo
+      log "MCP server configs (artex-postgres):"
+      docker exec artex-postgres psql -U "$pg_user" -d "$pg_db" -c \
+        "SELECT name, transport, enabled, url FROM mcp_servers ORDER BY id;" 2>/dev/null \
+        || warn "Could not query mcp_servers table"
+    fi
+
     if command -v curl >/dev/null 2>&1; then
       local a_code s_code
       a_code="$(curl -sS -o /dev/null -w "%{http_code}" --max-time 3 http://127.0.0.1:8787/ 2>/dev/null || echo "down")"
@@ -158,17 +257,17 @@ cmd_doctor() {
 
 usage() {
   cat <<EOF
-Usage: ./scripts/ops.sh <command>
+Usage: ./scripts/ops.sh <command> [options]
 
 Commands:
-  doctor   Health, .env perms, Compose syntax, containers, UID & validation check
-  backup   Verified local backup of artex-postgres, data/keys/, and ScopeSentry MongoDB
+  doctor                                Health, .env/keys perms, Compose (incl. lab), containers, UID, jwt.key, MCPs & validation check
+  backup [--no-artex-data] [--keep N]   Verified local backup of artex-postgres, data/keys/, data/artex/, and ScopeSentry MongoDB
 EOF
 }
 
 case "${1:-}" in
   doctor) cmd_doctor ;;
-  backup) cmd_backup ;;
+  backup) shift; cmd_backup "$@" ;;
   -h|--help|"") usage ;;
   *) err "Unknown command: $1"; usage; exit 1 ;;
 esac

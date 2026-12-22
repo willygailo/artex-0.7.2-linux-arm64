@@ -93,6 +93,8 @@ RUN set -eux; \
 
 # Missing tools already referenced by shipped skills (testssl.sh, gitleaks, trufflehog, feroxbuster).
 # Set INSTALL_SKILL_TOOLS=1 when network allows (checksum-verified / pinned releases).
+# Set REQUIRE_TOOL_SHA256=1 to fail closed when any optional tool SHA256 arg is empty.
+ARG REQUIRE_TOOL_SHA256=0
 ARG INSTALL_SKILL_TOOLS=0
 ARG GITLEAKS_VERSION=8.24.2
 ARG GITLEAKS_SHA256=""
@@ -106,7 +108,7 @@ RUN set -eux; \
     if [ "${INSTALL_SKILL_TOOLS}" = "1" ]; then \
       export DEBIAN_FRONTEND=noninteractive; \
       apt-get update && apt-get install -y --no-install-recommends bsdmainutils procps; \
-      verify_sha() { f="$1"; expected="$2"; if [ -n "$expected" ]; then echo "${expected}  ${f}" | sha256sum -c -; fi; }; \
+      verify_sha() { f="$1"; expected="$2"; if [ -n "$expected" ]; then echo "${expected}  ${f}" | sha256sum -c -; elif [ "${REQUIRE_TOOL_SHA256}" = "1" ]; then echo "ERROR: missing required SHA256 for ${f}" >&2; exit 1; fi; }; \
       arch="$(uname -m)"; \
       case "$arch" in \
         x86_64)  gl_arch="x64"; th_arch="amd64"; fb_arch="x86_64" ;; \
@@ -135,9 +137,12 @@ RUN set -eux; \
 # Optional heavy DevSecOps tools (trivy, syft, semgrep) for supply-chain-sbom skill.
 ARG INSTALL_DEVSECOPS_TOOLS=0
 ARG TRIVY_VERSION=0.77.0
+ARG TRIVY_SHA256=""
 ARG SYFT_VERSION=1.20.0
+ARG SYFT_SHA256=""
 RUN set -eux; \
     if [ "${INSTALL_DEVSECOPS_TOOLS}" = "1" ]; then \
+      verify_sha() { f="$1"; expected="$2"; if [ -n "$expected" ]; then echo "${expected}  ${f}" | sha256sum -c -; elif [ "${REQUIRE_TOOL_SHA256}" = "1" ]; then echo "ERROR: missing required SHA256 for ${f}" >&2; exit 1; fi; }; \
       arch="$(uname -m)"; \
       case "$arch" in \
         x86_64)  tv_arch="64bit"; sy_arch="amd64" ;; \
@@ -145,8 +150,10 @@ RUN set -eux; \
         *) echo "Unsupported arch: $arch" >&2; exit 1 ;; \
       esac; \
       curl -fsSL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-${tv_arch}.tar.gz" -o /tmp/trivy.tgz; \
+      verify_sha /tmp/trivy.tgz "${TRIVY_SHA256}"; \
       tar -xzf /tmp/trivy.tgz -C /usr/local/bin trivy && chmod 0755 /usr/local/bin/trivy && rm -f /tmp/trivy.tgz; \
       curl -fsSL "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_${sy_arch}.tar.gz" -o /tmp/syft.tgz; \
+      verify_sha /tmp/syft.tgz "${SYFT_SHA256}"; \
       tar -xzf /tmp/syft.tgz -C /usr/local/bin syft && chmod 0755 /usr/local/bin/syft && rm -f /tmp/syft.tgz; \
       python3 -m venv /opt/semgrep; \
       /opt/semgrep/bin/pip install --no-cache-dir semgrep; \
@@ -165,7 +172,7 @@ ARG WEBSOCAT_VERSION=1.14.0
 ARG WEBSOCAT_SHA256=""
 RUN set -eux; \
     if [ "${INSTALL_CLOUD_IAC_TOOLS}" = "1" ]; then \
-      verify_sha() { f="$1"; expected="$2"; if [ -n "$expected" ]; then echo "${expected}  ${f}" | sha256sum -c -; fi; }; \
+      verify_sha() { f="$1"; expected="$2"; if [ -n "$expected" ]; then echo "${expected}  ${f}" | sha256sum -c -; elif [ "${REQUIRE_TOOL_SHA256}" = "1" ]; then echo "ERROR: missing required SHA256 for ${f}" >&2; exit 1; fi; }; \
       arch="$(uname -m)"; \
       case "$arch" in \
         x86_64)  osv_arch="amd64"; grpc_arch="x86_64"; ws_file="websocat.x86_64-unknown-linux-musl" ;; \
@@ -228,7 +235,9 @@ COPY --chown=10001:10001 wordlists/ /opt/wordlists/
 RUN chmod +x /app/artex /app/start.sh && chmod -R a+rX /app/skills /opt/wordlists
 
 ENV HOME=/home/artex \
-    ARTEX_JWT_KEY_DIR=/app/keys
+    ARTEX_JWT_KEY_DIR=/app/keys \
+    WORDLISTS_DIR=/opt/wordlists \
+    FFUF_WORDLISTS_DIR=/opt/wordlists
 
 USER 10001:10001
 VOLUME ["/app/data", "/app/keys"]
