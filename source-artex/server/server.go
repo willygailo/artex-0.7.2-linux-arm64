@@ -747,6 +747,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/tasks/{id}/assets/{assetID}", s.detachTaskAsset)
 	mux.HandleFunc("GET /api/tasks/{id}/intent-assets", s.taskIntentAssets)
 	mux.HandleFunc("GET /api/tasks/{id}/swarm", s.taskSwarm)
+	mux.HandleFunc("PATCH /api/tasks/{id}/swarm/roles/{role}", s.taskSwarmRoleControl)
+	mux.HandleFunc("GET /api/playbooks", s.listPlaybooks)
 	mux.HandleFunc("GET /api/tasks/{id}/roe", s.taskRoEGet)
 	mux.HandleFunc("PUT /api/tasks/{id}/roe", s.taskRoEUpdate)
 

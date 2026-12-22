@@ -379,6 +379,12 @@ export const api = {
   // 资产覆盖图：范围内全部资产 + 连接用的根域名/公司节点，含 tested/in_scope。
   taskCoverageGraph: (id: string) => get<CoverageGraphData>(`/tasks/${id}/coverage-graph`),
   taskSwarm: (id: string) => get<import("./types").TaskSwarmStatus>(`/tasks/${id}/swarm`),
+  updateTaskSwarmRole: (id: string, role: string, body: { paused?: boolean; max_concurrent?: number }) =>
+    patch<{ task_id: string; role: string; paused: boolean; max_concurrent: number }>(
+      `/tasks/${id}/swarm/roles/${encodeURIComponent(role)}`,
+      body,
+    ),
+  playbooks: () => get<{ playbooks: import("./types").PlaybookPreset[] }>(`/playbooks`),
   taskRoE: (id: string) => get<import("./types").TaskRoE>(`/tasks/${id}/roe`),
   updateTaskRoE: (
     id: string,

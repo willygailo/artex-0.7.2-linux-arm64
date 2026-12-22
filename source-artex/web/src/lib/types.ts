@@ -499,6 +499,18 @@ export interface Finding {
   name?: string; // 漏洞名称;为空时展示回退到 vulnclass
   severity: Severity;
   status: FindingStatus;
+  seen_count?: number;
+  cwe_id?: string;
+  owasp_category?: string;
+  cvss_vector?: string;
+  cvss_score?: number;
+  attack_technique?: string;
+  remediation?: string;
+  detection_rule?: string;
+  verification_state?: string;
+  verified_by?: string;
+  verified_at?: string;
+  sla_due_at?: string;
   summary: string;
   evidence: string;
   report?: string; // 详细报告(Markdown);仅详情接口返回,列表为空
@@ -1611,11 +1623,20 @@ export interface InterceptExecution {
   items: Activity[];
 }
 
+export interface SwarmWaveStatus {
+  wave: number;
+  queued: number;
+  active: number;
+  done: number;
+  failed: number;
+}
+
 export interface SwarmRoleStatus {
   key: string;
   name: string;
   description?: string;
   max_concurrent: number;
+  paused?: boolean;
   active: number;
   queued: number;
   done: number;
@@ -1627,6 +1648,20 @@ export interface TaskSwarmStatus {
   task_id: string;
   total_workers: number;
   roles: SwarmRoleStatus[];
+  waves?: SwarmWaveStatus[];
+}
+
+export interface PlaybookPreset {
+  key: string;
+  name: string;
+  standard: string;
+  description: string;
+  recommended_roe_profile: RoEProfile;
+  specialist_roles: string[];
+  skills: string[];
+  goal_template: string;
+  constraints: string;
+  coverage_checklist: string[];
 }
 
 export type RoEProfile = "conservative" | "standard" | "thorough";

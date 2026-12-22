@@ -281,6 +281,66 @@ function FindingDetailInner() {
                   )}
                 </FieldRow>
 
+                <FieldRow label="Verification">
+                  <Badge variant={finding.verification_state === "confirmed" ? "default" : "secondary"}>
+                    {finding.verification_state || "unverified"}
+                  </Badge>
+                  {(finding.seen_count ?? 1) > 1 ? (
+                    <Badge variant="outline" className="ml-1.5 tabular-nums">
+                      Seen {finding.seen_count}×
+                    </Badge>
+                  ) : null}
+                </FieldRow>
+
+                {(finding.cwe_id || finding.owasp_category || finding.attack_technique || (finding.cvss_score ?? 0) > 0) && (
+                  <FieldRow label="Taxonomy">
+                    <div className="flex flex-wrap justify-end gap-1">
+                      {(finding.cvss_score ?? 0) > 0 ? (
+                        <Badge variant="outline" className="font-mono text-xs tabular-nums">
+                          CVSS {finding.cvss_score?.toFixed(1)}
+                        </Badge>
+                      ) : null}
+                      {finding.cwe_id ? (
+                        <Badge variant="outline" className="font-mono text-xs">
+                          {finding.cwe_id}
+                        </Badge>
+                      ) : null}
+                      {finding.owasp_category ? (
+                        <Badge variant="outline" className="font-mono text-xs">
+                          {finding.owasp_category}
+                        </Badge>
+                      ) : null}
+                      {finding.attack_technique ? (
+                        <Badge variant="outline" className="font-mono text-xs">
+                          {finding.attack_technique}
+                        </Badge>
+                      ) : null}
+                    </div>
+                  </FieldRow>
+                )}
+
+                {finding.sla_due_at && (
+                  <FieldRow label="SLA Due">
+                    <span className="font-mono text-xs tabular-nums">
+                      {finding.sla_due_at.slice(0, 10)}
+                    </span>
+                  </FieldRow>
+                )}
+
+                {finding.remediation && (
+                  <FieldRow label="Remediation">
+                    <span className="max-w-[26rem] text-right text-xs text-muted-foreground">{finding.remediation}</span>
+                  </FieldRow>
+                )}
+
+                {finding.detection_rule && (
+                  <FieldRow label="Detection">
+                    <code className="max-w-[26rem] truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]" title={finding.detection_rule}>
+                      {finding.detection_rule}
+                    </code>
+                  </FieldRow>
+                )}
+
                 {/* 涉及资产 */}
                 <FieldRow label="Assets">
                   {finding.assets && finding.assets.length > 0 ? (

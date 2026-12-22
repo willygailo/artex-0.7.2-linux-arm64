@@ -11,8 +11,8 @@ import (
 
 func TestSwarmRolesCatalogAndNormalization(t *testing.T) {
 	roles := SwarmRoles()
-	if len(roles) != 11 {
-		t.Fatalf("expected 11 swarm roles, got %d", len(roles))
+	if len(roles) != 15 {
+		t.Fatalf("expected 15 swarm roles, got %d", len(roles))
 	}
 	keyRe := regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 	for _, r := range roles {
@@ -60,7 +60,7 @@ func TestPlannerSystemIncludesSwarmRoles(t *testing.T) {
 	PromptOverride = func(string) (string, bool) { return "PLANNER {{.Goal}}", true }
 	defer func() { PromptOverride = prev }()
 	got := plannerSystem("Assess example.com", "/data", "/data")
-	for _, want := range []string{"recon_worker", "service_worker", "nuclei_worker", "webapp_worker", "secrets_worker", "verifier_worker", "cms_worker", "sast_worker", "browser_worker", "cloud_worker", "osint_scope_worker"} {
+	for _, want := range []string{"recon_worker", "service_worker", "nuclei_worker", "webapp_worker", "secrets_worker", "verifier_worker", "cms_worker", "sast_worker", "browser_worker", "cloud_worker", "osint_scope_worker", "auth_sso_worker", "iac_k8s_worker", "realtime_api_worker", "purple_team_worker"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("plannerSystem missing swarm role %q", want)
 		}

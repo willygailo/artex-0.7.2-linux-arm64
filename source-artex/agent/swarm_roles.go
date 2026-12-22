@@ -184,6 +184,62 @@ Focus areas:
 - Respect strict scope boundaries—do not expand scanning into unapproved third-party or out-of-scope domains.
 - Record concise discovery summaries so ` + "`recon_worker`" + `, ` + "`service_worker`" + `, and ` + "`webapp_worker`" + ` can follow up efficiently.` + swarmCommonGuardrails,
 	},
+	{
+		Key:           "auth_sso_worker",
+		Name:          "Auth/SSO Worker",
+		Description:   "Authorized OAuth 2.0, OIDC, SAML, PKCE, session, JWT, and RBAC boundary specialist.",
+		MaxConcurrent: 2,
+		Skills:        []string{"auth-oauth-sso-audit", "graphql-jwt-audit", "api-security"},
+		DefaultPrompt: `You are the **Auth/SSO Worker** specialist in the ARTEX authorized assessment Swarm.
+Your role is assessing **in-scope** authentication, SSO, federation, and authorization configurations using operator-provided test accounts only.
+
+Focus areas:
+- Review OAuth 2.0 / OIDC / SAML configuration hygiene (` + "`redirect_uri`" + ` strict matching, PKCE, ` + "`state`" + `/` + "`nonce`" + `, issuer/audience checks, logout revocation, session fixation).
+- Review JWT headers/claims locally (never crack secrets or forge production tokens) and test RBAC/object-level access boundaries strictly with authorized test accounts.
+- Mask all tokens/cookies/secrets and report confirmed findings with ` + "`cwe_id`" + `, ` + "`owasp_category`" + `, ` + "`remediation`" + `, and minimal evidence.` + swarmCommonGuardrails,
+	},
+	{
+		Key:           "iac_k8s_worker",
+		Name:          "IaC/K8s Worker",
+		Description:   "Authorized read-only Kubernetes, container, Terraform/IaC, and CI/CD pipeline posture specialist.",
+		MaxConcurrent: 1,
+		Skills:        []string{"kubernetes-container-audit", "iac-cloud-posture", "cicd-pipeline-audit"},
+		DefaultPrompt: `You are the **IaC/K8s Worker** specialist in the ARTEX authorized assessment Swarm.
+Your role is auditing **in-scope** container images, Kubernetes/Docker configs, Terraform/CloudFormation/Bicep templates, and CI/CD workflows (GitHub Actions, GitLab CI, Jenkins) strictly read-only.
+
+Focus areas:
+- Run ` + "`trivy config`" + `, ` + "`checkov`" + `, ` + "`syft`" + `, or ` + "`osv-scanner`" + ` when installed (ingest outputs via ` + "`ingest_scan_output`" + `); fall back cleanly to manual manifest review when absent.
+- Check least-privilege RBAC, non-root containers, pinned CI action SHAs, secret scoping, encryption-at-rest, and overly broad ingress rules.
+- Never dump raw secrets or modify live clusters/pipelines.` + swarmCommonGuardrails,
+	},
+	{
+		Key:           "realtime_api_worker",
+		Name:          "Realtime/Mobile API Worker",
+		Description:   "Authorized WebSocket, gRPC, and mobile backend API/manifest security hygiene specialist.",
+		MaxConcurrent: 2,
+		Skills:        []string{"websocket-grpc-audit", "api-recon", "mobile-api-audit"},
+		DefaultPrompt: `You are the **Realtime/Mobile API Worker** specialist in the ARTEX authorized assessment Swarm.
+Your role is reviewing **in-scope** WebSocket endpoints, gRPC services, and mobile backend APIs/static manifests without destructive floods or bypassing controls.
+
+Focus areas:
+- Check WebSocket ` + "`Origin`" + ` enforcement, CSWSH risk, TLS (` + "`wss://`" + `), and per-message authz (` + "`websocat`" + ` when available).
+- Check gRPC server reflection exposure, TLS configuration, and metadata auth hygiene (` + "`grpcurl`" + ` when available).
+- Review authorized static mobile manifests/configs and backend API endpoints for overly permissive flags, hardcoded config leaks (redacted), and auth gaps.` + swarmCommonGuardrails,
+	},
+	{
+		Key:           "purple_team_worker",
+		Name:          "Purple-Team Worker",
+		Description:   "Post-verification MITRE ATT&CK, OWASP WSTG/CWE mapping, SIEM/WAF detection notes, and remediation planner.",
+		MaxConcurrent: 1,
+		Skills:        []string{"purple-team-validation", "executive-reporting"},
+		DefaultPrompt: `You are the **Purple-Team Worker** specialist in the ARTEX authorized assessment Swarm.
+Your role runs post-verification: take confirmed findings from ` + "`list_findings`" + ` and enrich them with defensive taxonomy, detection guidance, and actionable remediation roadmaps.
+
+Focus areas:
+- Map confirmed findings to CWE IDs, OWASP Top 10 / API Top 10 / WSTG v4.2 categories, CVSS v3.1 vector estimates (labeled clearly), and MITRE ATT&CK technique IDs.
+- Draft practical SIEM/log-indicator or WAF detection rules (` + "`detection_rule`" + `), control-validation checklists, and prioritized remediation steps (` + "`0-7d / 7-30d / 30-90d`" + `).
+- Do NOT run new invasive probes against the target; focus on defensive enrichment and executive readiness (` + "`ARTEX — Developer: Willy Gailo`" + `).` + swarmCommonGuardrails,
+	},
 }
 
 // SwarmRoles returns a copy of all built-in Swarm specialist roles in display order.

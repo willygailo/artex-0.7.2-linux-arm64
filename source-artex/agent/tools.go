@@ -67,6 +67,7 @@ type ToolSet struct {
 	// touches get anchored to it as lineage/provenance (NOT visibility — the asset
 	// graph is global and shared). Worker = its claimed intent; planner = begin root.
 	ownerNode int64
+	runDir    string // isolated intent working directory for ingest_scan_output
 	GoalMet   bool
 	Reason    string
 	writes    WriteCounts
@@ -1024,6 +1025,8 @@ type intentItem struct {
 	ParentIDs []json.RawMessage `json:"parent_ids"`
 	Priority  int               `json:"priority"`
 	Role      string            `json:"role,omitempty"`
+	Wave      int               `json:"wave,omitempty"`
+	DependsOn []json.RawMessage `json:"depends_on,omitempty"`
 }
 
 // addOneIntent 创建一条意图节点并连上游血缘，返回 id。
@@ -1076,11 +1079,17 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 	}
 	role, ok := NormalizeSwarmRole(it.Role)
 	if !ok {
-		return 0, fmt.Errorf("unknown swarm role %q: valid roles are recon_worker, service_worker, nuclei_worker, webapp_worker, secrets_worker, verifier_worker, cms_worker, sast_worker, browser_worker, cloud_worker, osint_scope_worker, or worker", it.Role)
+		return 0, fmt.Errorf("unknown swarm role %q: valid roles are recon_worker, service_worker, nuclei_worker, webapp_worker, secrets_worker, verifier_worker, cms_worker, sast_worker, browser_worker, cloud_worker, osint_scope_worker, auth_sso_worker, iac_k8s_worker, realtime_api_worker, purple_team_worker, or worker", it.Role)
 	}
 	payload := map[string]any{"summary": it.Summary}
 	if role != "" && role != "worker" {
 		payload["role"] = role
+	}
+	if it.Wave > 0 && it.Wave <= 6 {
+		payload["wave"] = it.Wave
+	}
+	if deps := pidList(it.DependsOn); len(deps) > 0 {
+		payload["depends_on"] = deps
 	}
 	if len(anchors) > 0 {
 		payload["asset_ids"] = anchors
@@ -1114,7 +1123,9 @@ func (t *ToolSet) addIntent() actool.CoreTool {
 			"asset_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Target asset id(s) to test/attack for this direction (**pass whenever possible**, 0/1/multiple; these are asset ids returned by list_assets, not exploration node ids): which assets (sites/endpoints/parameters/hosts, etc.) this exploration direction targets. Whenever the direction focuses on specific assets, be sure to include them — this is the structured marker of which targets this exploration hits, used for coverage deduplication and linking intents into the asset chain. Leave empty only for purely global reconnaissance with no specific target asset."},
 			"parent_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Upstream anchor id(s) (optional, 0/1/multiple): which confirmed fact/finding node(s) this direction derives from. **Only existing fact/finding node ids are allowed — never intents/goals/hints** — intents must be anchored in confirmed knowledge (discovery-driven, not ungrounded planning). Pass multiple when several facts combine into a new intent; leave empty for top-level new reconnaissance directions (automatically linked to the task's origin fact)."},
 			"priority":   intp("Priority 0-10, default 5"),
-			"role":       map[string]any{"type": "string", "description": "Optional Swarm specialist worker role (defaults to generic 'worker').", "enum": []string{"worker", "recon_worker", "service_worker", "nuclei_worker", "webapp_worker", "secrets_worker", "verifier_worker", "cms_worker", "sast_worker", "browser_worker", "cloud_worker", "osint_scope_worker"}},
+			"role":       map[string]any{"type": "string", "description": "Optional Swarm specialist worker role (defaults to generic 'worker').", "enum": []string{"worker", "recon_worker", "service_worker", "nuclei_worker", "webapp_worker", "secrets_worker", "verifier_worker", "cms_worker", "sast_worker", "browser_worker", "cloud_worker", "osint_scope_worker", "auth_sso_worker", "iac_k8s_worker", "realtime_api_worker", "purple_team_worker"}},
+			"wave":       intp("Optional execution wave 0-6 (0=preflight, 1=ASM/recon, 2=service/cloud/IaC, 3=web/API/auth/realtime/browser, 4=nuclei/secrets/SAST, 5=verification, 6=purple-team/report)"),
+			"depends_on": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Optional prerequisite intent node IDs that must finish before this intent can be claimed."},
 		}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
@@ -1237,7 +1248,14 @@ func (t *ToolSet) goalMet() actool.CoreTool {
 func (t *ToolSet) addFinding() actool.CoreTool {
 	return writeTool("report_finding", "Record a confirmed vulnerability with verifiable evidence (command output, logs, etc.) in evidence. Pass the current intent_id when in task context. The returned finding_id is the standalone vulnerability record ID, and finding_node_id is the exploration node ID (preserved on the first line).", obj(map[string]any{
 		"vulnclass": str("Vulnerability class"), "name": str("Vulnerability name"), "severity": str("critical|high|medium|low"), "summary": str("Finding summary"),
-		"intent_id": idp("Current task's intent id"), "asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Affected asset id(s)"},
+		"cwe_id":           str("Optional CWE identifier (e.g., CWE-79, CWE-89, CWE-639)"),
+		"owasp_category":   str("Optional OWASP category (e.g., A01:2021, API1:2023)"),
+		"cvss_vector":      str("Optional CVSS v3.1 vector string"),
+		"cvss_score":       map[string]any{"type": "number", "description": "Optional CVSS v3.1 numeric score (0.0-10.0)"},
+		"attack_technique": str("Optional MITRE ATT&CK or OWASP WSTG ID (e.g., WSTG-ATHZ-02, T1190)"),
+		"remediation":      str("Optional concrete remediation guidance"),
+		"detection_rule":   str("Optional Purple-Team SIEM/WAF detection hint or Sigma snippet"),
+		"intent_id":        idp("Current task's intent id"), "asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Affected asset id(s)"},
 		"evidence":         str("Evidence/PoC text"),
 		"evidence_hint_id": idp("Optional: hint node ID in this task corresponding to this vulnerability, automatically carrying its structured traffic_refs; cannot reference inherited hints or hints belonging to other vulnerabilities"),
 		"traffic_refs": map[string]any{"type": "array", "description": "Optional; for HTTP/HTTPS vulnerabilities, search and verify each request/response actually supports the conclusion first, then list real IDs in reproduction order. For non-HTTP (e.g. TCP) vulnerabilities, uncaptured traffic, or when no exact record is found, omit or pass [] — this does not block reporting; explain the reason in evidence and provide other verifiable evidence. Do not guess IDs, infer association by domain/time, or re-probe solely to capture packets. Roles: baseline (normal control) / proof (vulnerability proof) / verification (additional verification) / supporting (supporting evidence).",
@@ -1245,6 +1263,13 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 	}, "vulnclass", "severity", "summary"), func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 		var a struct {
 			VulnClass, Name, Severity, Summary, Evidence string
+			CWEID                                        string            `json:"cwe_id"`
+			OWASPCategory                                string            `json:"owasp_category"`
+			CVSSVector                                   string            `json:"cvss_vector"`
+			CVSSScore                                    float64           `json:"cvss_score"`
+			AttackTechnique                              string            `json:"attack_technique"`
+			Remediation                                  string            `json:"remediation"`
+			DetectionRule                                string            `json:"detection_rule"`
 			IntentID                                     json.RawMessage   `json:"intent_id"`
 			AssetIDs                                     []json.RawMessage `json:"asset_ids"`
 			TrafficRefs                                  []db.TrafficRef   `json:"traffic_refs"`
@@ -1271,7 +1296,17 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		if err != nil {
 			return actool.Errorf(err.Error()), nil
 		}
-		input := db.RecordFindingInput{TaskID: t.taskID, ExplorationID: t.ts.ID(), IntentID: pid(a.IntentID), VulnClass: a.VulnClass, Name: a.Name, Severity: a.Severity, Summary: a.Summary, Evidence: a.Evidence, Worker: t.worker, AssetIDs: pidList(a.AssetIDs)}
+		input := db.RecordFindingInput{
+			TaskID: t.taskID, ExplorationID: t.ts.ID(), IntentID: pid(a.IntentID),
+			VulnClass: a.VulnClass, Name: a.Name, Severity: a.Severity,
+			Summary: a.Summary, Evidence: a.Evidence, Worker: t.worker, AssetIDs: pidList(a.AssetIDs),
+			CWEID: a.CWEID, OWASPCategory: a.OWASPCategory, CVSSVector: a.CVSSVector, CVSSScore: a.CVSSScore,
+			AttackTechnique: a.AttackTechnique, Remediation: a.Remediation, DetectionRule: a.DetectionRule,
+		}
+		if t.worker == "verifier_worker" {
+			input.VerificationState = "confirmed"
+			input.VerifiedBy = t.worker
+		}
 		var recorded *db.RecordedFinding
 		if t.findingRecorder != nil {
 			recorded, err = t.findingRecorder.Record(ctx, input, refs)

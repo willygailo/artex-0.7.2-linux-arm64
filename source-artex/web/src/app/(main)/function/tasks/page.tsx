@@ -45,6 +45,7 @@ import {
 import { toast } from "sonner";
 
 import { AssetInterceptRulesEditor } from "@/components/asset-intercept-rules-editor";
+import { PlaybookSelector } from "@/components/playbook-selector";
 import { StatusBadge } from "@/components/status-badge";
 import { TablePagination } from "@/components/table-pagination";
 import { TaskLLMProfileChain } from "@/components/task-llm-profile-chain";
@@ -3252,6 +3253,19 @@ function CreateTaskSheet({
 
         <div className="flex-1 overflow-y-auto p-6">
           <div className="grid gap-5">
+            <PlaybookSelector
+              onApply={(pb) => {
+                if (!name.trim()) setName(pb.name);
+                const targetHint = description.trim() || "{target}";
+                setDescription((prev) =>
+                  prev.includes("Methodology:")
+                    ? prev
+                    : `${prev ? prev + "\n\n" : ""}Methodology: ${pb.name} (${pb.standard})\nConstraints: ${pb.constraints}\nRecommended Swarm: ${pb.specialist_roles.join(", ")}`,
+                );
+                setGoal(pb.goal_template.replace("{target}", targetHint.split("\n")[0] || "{target}"));
+                toast.success(`Applied playbook: ${pb.name} (recommended RoE: ${pb.recommended_roe_profile})`);
+              }}
+            />
             <TaskTemplateControls
               description={description}
               goal={goal}

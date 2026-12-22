@@ -36,3 +36,24 @@ func TestFormatWorkerLabelIncludesSpecialistRole(t *testing.T) {
 		t.Fatalf("unexpected generic label: %q", got)
 	}
 }
+
+func TestSwarmRolePauseAndCapOverride(t *testing.T) {
+	e := &Engine{}
+	paused := true
+	cap2 := 2
+	gotPaused, gotCap := e.SetRoleControl("t2", "service_worker", &paused, &cap2)
+	if !gotPaused || gotCap != 2 {
+		t.Fatalf("expected paused=true cap=2, got %v %d", gotPaused, gotCap)
+	}
+	if e.tryAcquireRoleSlot("t2", "service_worker", "work#1") {
+		t.Fatal("paused role must reject slot acquisition")
+	}
+	resumed := false
+	e.SetRoleControl("t2", "service_worker", &resumed, nil)
+	if !e.tryAcquireRoleSlot("t2", "service_worker", "work#1") || !e.tryAcquireRoleSlot("t2", "service_worker", "work#2") {
+		t.Fatal("resumed role with override cap=2 should allow 2 concurrent slots")
+	}
+	if e.tryAcquireRoleSlot("t2", "service_worker", "work#3") {
+		t.Fatal("third slot should be blocked by override cap=2")
+	}
+}

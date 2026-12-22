@@ -2,7 +2,7 @@
 
 ## Recommended: Unified Single-Build Setup (`0.3.15-unified`)
 
-Complete step-by-step guide to set up **all 6 containers** (plus optional `lab` and `scan` profiles) on a fresh machine using the unified self-contained build from [`source-artex/`](source-artex/) (`artex-unified:0.3.15-unified`, **full English UI & AI**, **11 role-based Swarm specialist workers**, **Task-Scoped RoE override**, **DB finding deduplication**, **automatic secret redaction**, non-root **`UID 10001`**, persistent `./data/keys/jwt.key`, **43+ CLI tools**, `/opt/nuclei-templates`, `/opt/wordlists`, **29 skills**, **Playwright MCP**, and **ScopeSentry `v1.9.4`** — zero `ghcr.io/baarai/*` dependency).
+Complete step-by-step guide to set up **all 6 containers** (plus optional `lab` and `scan` profiles) on a fresh machine using the unified self-contained build from [`source-artex/`](source-artex/) (`artex-unified:0.3.15-unified`, **full English UI & AI**, **15 role-based Swarm specialist workers with Wave 0–6 gating & auto-verification**, **`ingest_scan_output` (11 formats)**, **6 Methodology Playbooks**, **Task-Scoped RoE override**, **DB finding deduplication & CWE/OWASP/CVSS/ATT&CK/SLA metadata**, **expanded secret redaction**, non-root **`UID 10001`**, persistent `./data/keys/jwt.key`, **43+ CLI tools**, `/opt/nuclei-templates`, `/opt/wordlists`, **36 skills**, **Playwright MCP**, and **ScopeSentry `v1.9.4`** — zero `ghcr.io/baarai/*` dependency).
 
 ### Prerequisites
 
@@ -58,6 +58,7 @@ ARTEX_LLM_STREAM_IDLE_TIMEOUT=3m
 # Optional Dockerfile build flags (set to 1 when building online)
 # INSTALL_SKILL_TOOLS=1       # adds gitleaks, trufflehog, feroxbuster, testssl.sh
 # INSTALL_DEVSECOPS_TOOLS=1   # adds trivy, syft, semgrep
+# INSTALL_CLOUD_IAC_TOOLS=1   # adds checkov, osv-scanner, grpcurl, websocat
 
 # Required when enabling --profile scopesentry
 MONGO_INITDB_ROOT_USERNAME=admin
@@ -113,10 +114,10 @@ Once both sidecars are up, set `COMPOSE_PROFILES=browser,scopesentry` in `.env` 
 docker compose ps
 docker exec artex id                                       # expect uid=10001(artex)
 docker exec artex ls -lh /app/keys/jwt.key                 # persistent signing key
-docker exec artex artex-toolcheck                          # expect tools + 29 skills
+docker exec artex artex-toolcheck                          # expect tools + 36 skills
 curl -sS -o /dev/null -w "UI :8787 -> HTTP %{http_code}\n" http://127.0.0.1:8787/
 
-# Full automated smoke test (health, UI, 29 skills, all 11 Swarm agents in DB, lab reachability)
+# Full automated smoke test (health, UI, 36 skills, all 15 Swarm agents in DB, lab reachability)
 ./scripts/swarm-smoke.sh
 ./scripts/ops.sh doctor
 ```
@@ -147,7 +148,7 @@ docker exec artex curl -sS --max-time 5 -X POST http://playwright-mcp:8931/mcp \
 
 ### Step 7: Run Your First Authorized Swarm Assessment
 
-1. Go to **System → Agents** to verify all **11 Swarm specialist workers** are seeded (`recon_worker`, `service_worker`, `nuclei_worker`, `webapp_worker`, `secrets_worker`, `verifier_worker`, `cms_worker`, `sast_worker`, `browser_worker`, `cloud_worker`, `osint_scope_worker`). Optionally assign a dedicated LLM profile per role (defaults to the `Worker` / task LLM when unset).
+1. Go to **System → Agents** to verify all **15 Swarm specialist workers** are seeded (`recon_worker`, `service_worker`, `nuclei_worker`, `webapp_worker`, `secrets_worker`, `verifier_worker`, `cms_worker`, `sast_worker`, `browser_worker`, `cloud_worker`, `osint_scope_worker`, `auth_sso_worker`, `iac_k8s_worker`, `realtime_api_worker`, `purple_team_worker`). Optionally assign a dedicated LLM profile per role (defaults to the `Worker` / task LLM when unset).
 2. Create a task with your **explicitly authorized** target scope and goal (standard TLDs such as `.ph`, `.io`, and `.com` are allowed by default).
    - For explicitly contracted **`.gov` / `.edu`** targets, open **Task Detail → Overview → Authorization & RoE**, enter Client, Authorization / Ticket Ref, Approver, Expiration Date, Engagement Profile (`Conservative` / `Standard` / `Thorough-Authorized`), and add exact host/IP/URL or bounded CIDR (`/24+` IPv4, `/64+` IPv6) allowlist entries. All overrides are audit-logged.
 3. Optional: open [prompt.md](prompt.md) and copy **Template `#27` (Full-Autonomous Master Prompt)** — replace the placeholders with your authorized target and exclusions.

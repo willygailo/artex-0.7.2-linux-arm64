@@ -72,8 +72,24 @@ func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
 			fmt.Fprintf(&b, "- **Category**: %s\n", f.VulnClass)
 		}
 		fmt.Fprintf(&b, "- **Status**: %s\n", nz(f.Status, "pending"))
+		fmt.Fprintf(&b, "- **Verification**: %s\n", nz(f.VerificationState, "unverified"))
 		if f.SeenCount > 1 {
 			fmt.Fprintf(&b, "- **Occurrences (deduplicated)**: %d\n", f.SeenCount)
+		}
+		if f.CVSSScore > 0 {
+			fmt.Fprintf(&b, "- **CVSS**: %.1f %s\n", f.CVSSScore, f.CVSSVector)
+		}
+		if f.CWEID != "" {
+			fmt.Fprintf(&b, "- **CWE**: %s\n", f.CWEID)
+		}
+		if f.OWASPCategory != "" {
+			fmt.Fprintf(&b, "- **OWASP**: %s\n", f.OWASPCategory)
+		}
+		if f.AttackTechnique != "" {
+			fmt.Fprintf(&b, "- **ATT&CK / WSTG**: %s\n", f.AttackTechnique)
+		}
+		if f.SLADueAt != nil {
+			fmt.Fprintf(&b, "- **SLA Due**: %s\n", f.SLADueAt.Format("2006-01-02"))
 		}
 		if desc := strings.TrimSpace(f.TaskDescription); desc != "" {
 			fmt.Fprintf(&b, "- **Task**: %s\n", desc)
@@ -84,6 +100,12 @@ func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
 		}
 		if e := strings.TrimSpace(f.Evidence); e != "" {
 			fmt.Fprintf(&b, "**Evidence:**\n\n```\n%s\n```\n\n", guard.RedactSecrets(e))
+		}
+		if rem := strings.TrimSpace(f.Remediation); rem != "" {
+			fmt.Fprintf(&b, "**Remediation:**\n\n%s\n\n", guard.RedactSecrets(rem))
+		}
+		if det := strings.TrimSpace(f.DetectionRule); det != "" {
+			fmt.Fprintf(&b, "**Purple-Team Detection Guidance:**\n\n```\n%s\n```\n\n", guard.RedactSecrets(det))
 		}
 		if rep := strings.TrimSpace(f.Report); rep != "" {
 			b.WriteString("**Detailed Report:**\n\n")
@@ -111,10 +133,16 @@ func SingleFindingMarkdown(f *db.DBFinding, generatedAt time.Time) string {
 	fmt.Fprintf(&b, "- **Discovered at**: %s\n", f.CreatedAt.Format("2006-01-02 15:04:05"))
 	fmt.Fprintf(&b, "- **Generated at**: %s\n\n", generatedAt.Format("2006-01-02 15:04:05"))
 	if s := strings.TrimSpace(f.Summary); s != "" {
-		fmt.Fprintf(&b, "## Overview\n\n%s\n\n", s)
+		fmt.Fprintf(&b, "## Overview\n\n%s\n\n", guard.RedactSecrets(s))
 	}
 	if e := strings.TrimSpace(f.Evidence); e != "" {
-		fmt.Fprintf(&b, "## Evidence\n\n```\n%s\n```\n\n", e)
+		fmt.Fprintf(&b, "## Evidence\n\n```\n%s\n```\n\n", guard.RedactSecrets(e))
+	}
+	if rem := strings.TrimSpace(f.Remediation); rem != "" {
+		fmt.Fprintf(&b, "## Remediation\n\n%s\n\n", guard.RedactSecrets(rem))
+	}
+	if det := strings.TrimSpace(f.DetectionRule); det != "" {
+		fmt.Fprintf(&b, "## Purple-Team Detection Guidance\n\n```\n%s\n```\n\n", guard.RedactSecrets(det))
 	}
 	if rep := strings.TrimSpace(f.Report); rep != "" {
 		b.WriteString("## Detailed Report\n\n")

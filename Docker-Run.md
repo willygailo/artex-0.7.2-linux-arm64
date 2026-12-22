@@ -102,7 +102,7 @@ Expected: **`HTTP 200`** for both (or `302` redirect to login).
 ```bash
 docker exec artex id                       # expect uid=10001(artex)
 docker exec artex ls -lh /app/keys/jwt.key # persistent JWT signing key
-docker exec artex artex-toolcheck          # 43 core tools (+ optional packs), 29 skills
+docker exec artex artex-toolcheck          # 43 core tools (+ optional packs), 36 skills
 ```
 
 ### Check both MCP servers from inside `artex`
@@ -123,7 +123,7 @@ Also open **http://127.0.0.1:8787/system/mcp** and confirm both **`ScopeSentry`*
 ### Quick automated health & Swarm smoke checks
 
 ```bash
-# Full Swarm smoke test: health, UI :8787, >=29 skills, all 11 DB Swarm agents,
+# Full Swarm smoke test: health, UI :8787, >=36 skills, all 15 DB Swarm agents,
 # artex-toolcheck, and optional artex-lab-target reachability
 ./scripts/swarm-smoke.sh
 
@@ -154,12 +154,12 @@ ARTEX_SKIP_NPM_CI=1 ./scripts/stage-tools.sh --with-frontend --binary-only
 docker compose build artex
 docker compose up -d artex
 
-# Optional: also install skill tools (gitleaks, trufflehog, feroxbuster, testssl.sh)
-# and DevSecOps tools (trivy, syft, semgrep) when building online
-INSTALL_SKILL_TOOLS=1 INSTALL_DEVSECOPS_TOOLS=1 docker compose build artex
+# Optional: also install skill tools (gitleaks, trufflehog, feroxbuster, testssl.sh),
+# DevSecOps tools (trivy, syft, semgrep), and Cloud/IaC/API tools (checkov, osv-scanner, grpcurl, websocat)
+INSTALL_SKILL_TOOLS=1 INSTALL_DEVSECOPS_TOOLS=1 INSTALL_CLOUD_IAC_TOOLS=1 docker compose build artex
 docker compose up -d artex
 
-# Validate scripts, 29 skills YAML, doc links, git hygiene & Compose configs
+# Validate scripts, 36 skills YAML, doc links, git hygiene & Compose configs
 ./scripts/validate.sh
 ```
 
@@ -205,7 +205,7 @@ Keep `.env` restricted (`chmod 600 .env`). Run `docker compose up -d` after chan
 | `ARTEX_TASK_BUDGET_TURNS` | `0` | Fallback max turns for `planner` / `mainagent` (`0` = unlimited) |
 | `ARTEX_INTENT_BUDGET_TURNS` | `0` | Fallback max turns for `worker` (`0` = unlimited) |
 | `ARTEX_UNTRUSTED_BOUNDARY` | `1` | Prompt-injection boundary framing for external tool outputs |
-| `ARTEX_REDACT_SECRETS` | `1` *(code default)* | Masks API keys, tokens, JWTs, auth headers & private keys in reports/notifications *(add to `artex.environment` in `docker-compose.yml` if overriding via `.env`)* |
+| `ARTEX_REDACT_SECRETS` | `1` | Masks API/LLM/cloud keys, DB URIs, cookies, JWTs, auth headers & private keys in reports/notifications *(forwarded in `docker-compose.yml`)* |
 | `ARTEX_FAILLOOP_REPEAT` | `3` | Identical-error threshold before loop-guard pivot hint |
 | `ARTEX_ANTIPOLL_REPEAT` | `3` | Identical-poll threshold for external/read tools (`0` disables) |
 | `ARTEX_ANTIPOLL_EXTRA_TOOLS` | *(empty)* | Extra tool names/prefixes (e.g., `foo_*`) for anti-poll |
@@ -213,17 +213,20 @@ Keep `.env` restricted (`chmod 600 .env`). Run `docker compose up -d` after chan
 | `ARTEX_LLM_STREAM_IDLE_TIMEOUT` | `3m` | Max idle gap between SSE stream chunks |
 | `INSTALL_ORIGIN_IP_TOOLS` | `1` *(Compose)* / `0` *(Dockerfile)* | Build arg for optional pinned origin-IP repos on rebuild |
 | `INCLUDE_BBOT` | `0` | Set `1` to install optional `bbot` venv on rebuild |
-| `INSTALL_SKILL_TOOLS` | `0` | Set `1` to install `gitleaks`, `trufflehog`, `feroxbuster`, and `testssl.sh` *(standalone Dockerfile also accepts optional `GITLEAKS_SHA256`, `TRUFFLEHOG_SHA256`, `FEROXBUSTER_SHA256`)* |
+| `INSTALL_SKILL_TOOLS` | `0` | Set `1` to install `gitleaks`, `trufflehog`, `feroxbuster`, and `testssl.sh` (optional `GITLEAKS_SHA256`, `TRUFFLEHOG_SHA256`, `FEROXBUSTER_SHA256`) |
 | `INSTALL_DEVSECOPS_TOOLS` | `0` | Set `1` to install `trivy`, `syft`, and `semgrep` for `supply-chain-sbom` |
+| `INSTALL_CLOUD_IAC_TOOLS` | `0` | Set `1` to install `checkov`, `osv-scanner`, `grpcurl`, and `websocat` (optional `OSV_SCANNER_SHA256`, `GRPCURL_SHA256`, `WEBSOCAT_SHA256`) |
 
-### Swarm, RoE & Reporting Quick Notes
+### Swarm, Playbooks, RoE & Export Quick Notes
 
-- **11 Swarm Specialist Workers** (`System → Agents`, underscore keys required by `agents_key_check`): `recon_worker`, `service_worker`, `nuclei_worker`, `webapp_worker`, `secrets_worker`, `verifier_worker`, `cms_worker`, `sast_worker`, `browser_worker`, `cloud_worker`, `osint_scope_worker` (optional per-agent LLM profile; defaults to `Worker` / task LLM).
+- **15 Swarm Specialist Workers** (`System → Agents`, underscore keys required by `agents_key_check`): `recon_worker`, `service_worker`, `nuclei_worker`, `webapp_worker`, `secrets_worker`, `verifier_worker`, `cms_worker`, `sast_worker`, `browser_worker`, `cloud_worker`, `osint_scope_worker`, `auth_sso_worker`, `iac_k8s_worker`, `realtime_api_worker`, `purple_team_worker` — with **Wave 0–6 / `depends_on` gating**, **auto-verification** for unverified `critical`/`high` findings, SQL-aggregated queue counts, and live **Pause/Resume + concurrency override** (`PATCH /api/tasks/{id}/swarm/roles/{role}`).
+- **`ingest_scan_output` tool (11 formats):** Parses `nuclei-jsonl`, `ffuf-json`, `httpx-jsonl`, `nmap-xml`, `subfinder-jsonl`, `dnsx-jsonl`, `trivy-json`, `syft-cyclonedx`, `gitleaks-json`, `semgrep-json`, and `sarif` strictly inside the intent working dir with secret redaction and scope-gated asset insertion.
+- **Methodology Playbooks** (`GET /api/playbooks` + New Task selector): `web_wstg`, `api_top10`, `external_asm`, `cloud_iac_k8s`, `whitebox_supply_chain`, and `full_enterprise_swarm`.
 - **Task-Scoped Authorization & RoE** (`Task Detail → Overview → Authorization & RoE`): Global `.gov`/`.edu` blocklist stays ON by default; explicitly contracted targets use Engagement Profiles (`conservative` | `standard` | `thorough`) plus exact host/IP/URL or bounded CIDR (`/24+` IPv4, `/64+` IPv6) allowlist entries with audit logging.
-- **Finding Deduplication & Exports** (`Findings → Export`): Duplicate findings merge per `(task_id, fingerprint)` with `seen_count` tracking and export as **Markdown**, **Markdown ZIP**, **CSV**, **JSON**, **SARIF 2.1.0**, or **HTML Executive Report** (`ARTEX — Developer: Willy Gailo`).
+- **Finding Taxonomy, Deduplication & Exports** (`Findings → Export`): Deduplicates per `(task_id, fingerprint)` with `seen_count`, stores `cwe_id`, `owasp_category`, `cvss_vector`/`cvss_score`, `attack_technique`, `remediation`, `detection_rule`, `verification_state`, and `sla_due_at`, and exports as **Markdown**, **Markdown ZIP**, **CSV**, **JSON**, **SARIF 2.1.0** (`security-severity` + `locations`), or **HTML Executive Report** (`ARTEX — Developer: Willy Gailo`).
 
 ---
 
 > **First-time setup?** See [W-Instalition.md](W-Instalition.md).  
-> **Assessment prompts (`#27` master + `#28`–`#33` new skills):** See [prompt.md](prompt.md).  
+> **Assessment prompts (`#27` master + `#28`–`#40` specialist skills):** See [prompt.md](prompt.md).  
 > *(Legacy prebuilt `v0.7.2` GHCR files remain archived in `artex-docker/` and `scopesentry-docker/` — not used by the unified stack above.)*

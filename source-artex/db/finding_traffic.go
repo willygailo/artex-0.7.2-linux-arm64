@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -329,6 +330,29 @@ type RecordFindingInput struct {
 	TaskID, ExplorationID, IntentID                      int64
 	VulnClass, Name, Severity, Summary, Evidence, Worker string
 	AssetIDs                                             []int64
+	CWEID, OWASPCategory, CVSSVector                     string
+	CVSSScore                                            float64
+	AttackTechnique, Remediation, DetectionRule          string
+	VerificationState, VerifiedBy                        string
+}
+
+// DefaultSLAForSeverity computes the default target remediation due date from severity.
+func DefaultSLAForSeverity(severity string, now time.Time) *time.Time {
+	var days int
+	switch strings.ToLower(strings.TrimSpace(severity)) {
+	case SeverityCritical:
+		days = 7
+	case SeverityHigh:
+		days = 14
+	case SeverityMedium:
+		days = 30
+	case SeverityLow:
+		days = 90
+	default:
+		return nil
+	}
+	due := now.UTC().AddDate(0, 0, days)
+	return &due
 }
 
 type RecordedFinding struct {
@@ -371,6 +395,7 @@ func RecordFindingTx(ctx context.Context, tx *sql.Tx, in RecordFindingInput, pre
 	fpTarget := strings.TrimSpace(in.Name)
 	if len(assets) > 0 {
 		idsCopy := append([]int64(nil), assets...)
+		slices.Sort(idsCopy)
 		// Canonicalize sorted asset IDs with vulnclass so concurrent workers reporting
 		// the same bug on the same asset(s) merge cleanly instead of duplicating.
 		parts := make([]string, 0, len(idsCopy))
@@ -407,7 +432,21 @@ func RecordFindingTx(ctx context.Context, tx *sql.Tx, in RecordFindingInput, pre
 				}
 			}
 			newCount := existCount + 1
-			if _, err := tx.Exec(`UPDATE findings SET severity=$2, evidence=$3, seen_count=$4 WHERE id=$1`, existID, newSev, newEv, newCount); err != nil {
+			if _, err := tx.Exec(`UPDATE findings SET
+				severity=$2, evidence=$3, seen_count=$4,
+				cwe_id=CASE WHEN cwe_id='' THEN $5 ELSE cwe_id END,
+				owasp_category=CASE WHEN owasp_category='' THEN $6 ELSE owasp_category END,
+				cvss_vector=CASE WHEN cvss_vector='' THEN $7 ELSE cvss_vector END,
+				cvss_score=CASE WHEN cvss_score=0 THEN $8 ELSE cvss_score END,
+				attack_technique=CASE WHEN attack_technique='' THEN $9 ELSE attack_technique END,
+				remediation=CASE WHEN remediation='' THEN $10 ELSE remediation END,
+				detection_rule=CASE WHEN detection_rule='' THEN $11 ELSE detection_rule END
+				WHERE id=$1`,
+				existID, newSev, newEv, newCount,
+				strings.TrimSpace(in.CWEID), strings.TrimSpace(in.OWASPCategory),
+				strings.TrimSpace(in.CVSSVector), in.CVSSScore,
+				strings.TrimSpace(in.AttackTechnique), strings.TrimSpace(in.Remediation),
+				strings.TrimSpace(in.DetectionRule)); err != nil {
 				return nil, err
 			}
 			if err := AddFindingTrafficTx(tx, existID, prepared); err != nil {
@@ -438,8 +477,29 @@ VALUES($1,'finding',$2,9,'confirmed',$3) RETURNING id`, in.ExplorationID, string
 			return nil, err
 		}
 	}
-	if err := tx.QueryRow(`INSERT INTO findings(task_id,node_id,vulnclass,name,severity,summary,evidence,worker,asset_ids,fingerprint,seen_count)
-VALUES(NULLIF($1,0),$2,$3,$4,$5,$6,$7,$8,$9,$10,1) RETURNING id`, in.TaskID, out.NodeID, in.VulnClass, in.Name, in.Severity, in.Summary, in.Evidence, in.Worker, string(raw), fp).Scan(&out.FindingID); err != nil {
+	vstate := strings.ToLower(strings.TrimSpace(in.VerificationState))
+	if vstate == "" {
+		vstate = "unverified"
+	}
+	var verifiedAt any
+	if vstate == "confirmed" && strings.TrimSpace(in.VerifiedBy) != "" {
+		verifiedAt = time.Now().UTC()
+	}
+	var slaDue any
+	if due := DefaultSLAForSeverity(in.Severity, time.Now()); due != nil {
+		slaDue = *due
+	}
+	if err := tx.QueryRow(`INSERT INTO findings(
+		task_id,node_id,vulnclass,name,severity,summary,evidence,worker,asset_ids,fingerprint,seen_count,
+		cwe_id,owasp_category,cvss_vector,cvss_score,attack_technique,remediation,detection_rule,
+		verification_state,verified_by,verified_at,sla_due_at)
+VALUES(NULLIF($1,0),$2,$3,$4,$5,$6,$7,$8,$9,$10,1,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING id`,
+		in.TaskID, out.NodeID, in.VulnClass, in.Name, in.Severity, in.Summary, in.Evidence, in.Worker, string(raw), fp,
+		strings.TrimSpace(in.CWEID), strings.TrimSpace(in.OWASPCategory),
+		strings.TrimSpace(in.CVSSVector), in.CVSSScore,
+		strings.TrimSpace(in.AttackTechnique), strings.TrimSpace(in.Remediation),
+		strings.TrimSpace(in.DetectionRule), vstate, strings.TrimSpace(in.VerifiedBy),
+		verifiedAt, slaDue).Scan(&out.FindingID); err != nil {
 		return nil, err
 	}
 	// 在**同一事务**里登记一条推送事件：提交即保证「漏洞落库」与「推送任务存在」

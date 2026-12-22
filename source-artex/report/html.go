@@ -58,9 +58,26 @@ pre{background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:12px;o
 		title := guard.RedactSecrets(findingTitle(f))
 		fmt.Fprintf(&b, `<section class="card"><h2><span class="badge sev-%s">%s</span>%d. %s</h2>`,
 			html.EscapeString(sev), html.EscapeString(sev), i+1, html.EscapeString(title))
-		fmt.Fprintf(&b, `<div class="meta"><strong>Status:</strong> %s`, html.EscapeString(nz(f.Status, "pending")))
+		fmt.Fprintf(&b, `<div class="meta"><strong>Status:</strong> %s &middot; <strong>Verification:</strong> %s`,
+			html.EscapeString(nz(f.Status, "pending")),
+			html.EscapeString(nz(f.VerificationState, "unverified")))
 		if f.SeenCount > 1 {
 			fmt.Fprintf(&b, ` &middot; <strong>Seen:</strong> %dx`, f.SeenCount)
+		}
+		if f.CVSSScore > 0 {
+			fmt.Fprintf(&b, ` &middot; <strong>CVSS:</strong> %.1f`, f.CVSSScore)
+		}
+		if f.CWEID != "" {
+			fmt.Fprintf(&b, ` &middot; <strong>CWE:</strong> %s`, html.EscapeString(f.CWEID))
+		}
+		if f.OWASPCategory != "" {
+			fmt.Fprintf(&b, ` &middot; <strong>OWASP:</strong> %s`, html.EscapeString(f.OWASPCategory))
+		}
+		if f.AttackTechnique != "" {
+			fmt.Fprintf(&b, ` &middot; <strong>ATT&amp;CK/WSTG:</strong> %s`, html.EscapeString(f.AttackTechnique))
+		}
+		if f.SLADueAt != nil {
+			fmt.Fprintf(&b, ` &middot; <strong>SLA Due:</strong> %s`, html.EscapeString(f.SLADueAt.Format("2006-01-02")))
 		}
 		if f.VulnClass != "" {
 			fmt.Fprintf(&b, ` &middot; <strong>Category:</strong> %s`, html.EscapeString(f.VulnClass))
@@ -74,6 +91,12 @@ pre{background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:12px;o
 		}
 		if e := strings.TrimSpace(f.Evidence); e != "" {
 			fmt.Fprintf(&b, `<strong>Evidence</strong><pre>%s</pre>`, html.EscapeString(guard.RedactSecrets(e)))
+		}
+		if rem := strings.TrimSpace(f.Remediation); rem != "" {
+			fmt.Fprintf(&b, `<strong>Remediation</strong><pre>%s</pre>`, html.EscapeString(guard.RedactSecrets(rem)))
+		}
+		if det := strings.TrimSpace(f.DetectionRule); det != "" {
+			fmt.Fprintf(&b, `<strong>Purple-Team Detection Guidance</strong><pre>%s</pre>`, html.EscapeString(guard.RedactSecrets(det)))
 		}
 		if rep := strings.TrimSpace(f.Report); rep != "" {
 			fmt.Fprintf(&b, `<strong>Detailed Report</strong><pre>%s</pre>`, html.EscapeString(guard.RedactSecrets(rep)))

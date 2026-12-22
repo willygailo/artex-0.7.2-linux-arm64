@@ -295,7 +295,7 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 	}
 	// Ensure all Swarm specialist workers receive the built-in worker & traffic tools
 	// once on startup (insert-only; user unbinds survive subsequent restarts).
-	const swarmToolsFlag = "swarm_tool_bindings_v2"
+	const swarmToolsFlag = "swarm_tool_bindings_v3"
 	if v, _, err := pg.GetSetting(swarmToolsFlag); err == nil && v != "true" {
 		workerToolKeys := make([]string, 0)
 		for _, s := range agent.BuiltinToolSeeds() {

@@ -25,4 +25,21 @@ func TestCheckCommandTargetsRespectsBuiltInAndRoE(t *testing.T) {
 	if blocked, _, _ := CheckCommandTargets("echo hello world", govBlock, nil, nil, now); blocked {
 		t.Fatal("non-target command should not be blocked")
 	}
+
+	customBlock := []db.AssetInterceptRule{
+		{Enabled: true, Kind: "exact_domain", Pattern: "prod-admin.client.com", Note: "excluded"},
+		{Enabled: true, Kind: "cidr", Pattern: "10.99.0.0/24", Note: "restricted subnet"},
+	}
+	if blocked, _, _ := CheckCommandTargets("dig prod-admin.client.com", customBlock, nil, nil, now); !blocked {
+		t.Fatal("expected dig against custom blocked domain to be blocked")
+	}
+	if blocked, _, _ := CheckCommandTargets("curl -sH 'Host: prod-admin.client.com' https://203.0.113.5/", customBlock, nil, nil, now); !blocked {
+		t.Fatal("expected Host header matching custom blocked domain to be blocked")
+	}
+	if blocked, _, _ := CheckCommandTargets("nmap -sT 10.99.0.42", customBlock, nil, nil, now); !blocked {
+		t.Fatal("expected bare IP inside blocked CIDR to be blocked")
+	}
+	if blocked, _, _ := CheckCommandTargets("cat disc-out/ffuf.json", customBlock, nil, nil, now); blocked {
+		t.Fatal("local filename should not be treated as a domain")
+	}
 }

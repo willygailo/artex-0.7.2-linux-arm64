@@ -2,11 +2,22 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 )
+
+// SwarmWaveSnapshot summarizes execution progress for one methodology wave (0–6).
+type SwarmWaveSnapshot struct {
+	Wave   int `json:"wave"`
+	Queued int `json:"queued"`
+	Active int `json:"active"`
+	Done   int `json:"done"`
+	Failed int `json:"failed"`
+}
 
 // SwarmRoleSnapshot summarizes live execution state for one worker role inside a task.
 type SwarmRoleSnapshot struct {
@@ -14,6 +25,7 @@ type SwarmRoleSnapshot struct {
 	Name          string   `json:"name"`
 	Description   string   `json:"description,omitempty"`
 	MaxConcurrent int      `json:"max_concurrent"` // 0 = bounded only by task worker pool
+	Paused        bool     `json:"paused"`
 	Active        int      `json:"active"`
 	Queued        int      `json:"queued"`
 	Done          int      `json:"done"`
@@ -26,6 +38,7 @@ type SwarmTaskSnapshot struct {
 	TaskID       string              `json:"task_id"`
 	TotalWorkers int                 `json:"total_workers"`
 	Roles        []SwarmRoleSnapshot `json:"roles"`
+	Waves        []SwarmWaveSnapshot `json:"waves"`
 }
 
 type roleWorkerMap struct {
@@ -39,17 +52,22 @@ func roleMaxConcurrentForProfile(role, profile string) int {
 		switch role {
 		case "recon_worker":
 			return 2
-		case "service_worker", "nuclei_worker", "webapp_worker", "secrets_worker", "verifier_worker",
-			"cms_worker", "sast_worker", "browser_worker", "cloud_worker", "osint_scope_worker":
-			return 1
+		case "worker":
+			return 0
+		default:
+			if _, ok := agent.LookupSwarmRole(role); ok {
+				return 1
+			}
 		}
 	case "thorough":
 		switch role {
 		case "recon_worker":
 			return 5
-		case "service_worker", "nuclei_worker", "verifier_worker", "cms_worker", "browser_worker", "osint_scope_worker":
+		case "service_worker", "nuclei_worker", "verifier_worker", "cms_worker",
+			"browser_worker", "osint_scope_worker", "iac_k8s_worker", "purple_team_worker":
 			return 2
-		case "webapp_worker", "secrets_worker", "sast_worker", "cloud_worker":
+		case "webapp_worker", "secrets_worker", "sast_worker", "cloud_worker",
+			"auth_sso_worker", "realtime_api_worker":
 			return 3
 		}
 	}
@@ -78,13 +96,65 @@ func (e *Engine) taskProfile(taskID string) string {
 	return roe.Profile
 }
 
+// SetRoleControl pauses/resumes a specific Swarm role or overrides its live concurrency cap for a task.
+func (e *Engine) SetRoleControl(taskID, role string, paused *bool, maxConcurrent *int) (bool, int) {
+	normRole, ok := agent.NormalizeSwarmRole(role)
+	if !ok || normRole == "" {
+		normRole = "worker"
+	}
+	profile := e.taskProfile(taskID)
+	e.roleMu.Lock()
+	defer e.roleMu.Unlock()
+	if paused != nil {
+		if e.rolePaused == nil {
+			e.rolePaused = make(map[string]map[string]bool)
+		}
+		if e.rolePaused[taskID] == nil {
+			e.rolePaused[taskID] = make(map[string]bool)
+		}
+		e.rolePaused[taskID][normRole] = *paused
+	}
+	if maxConcurrent != nil {
+		if e.roleCapOverride == nil {
+			e.roleCapOverride = make(map[string]map[string]int)
+		}
+		if e.roleCapOverride[taskID] == nil {
+			e.roleCapOverride[taskID] = make(map[string]int)
+		}
+		capVal := *maxConcurrent
+		if capVal <= 0 {
+			delete(e.roleCapOverride[taskID], normRole)
+		} else {
+			if capVal > 16 {
+				capVal = 16
+			}
+			e.roleCapOverride[taskID][normRole] = capVal
+		}
+	}
+	isPaused := e.rolePaused[taskID][normRole]
+	effectiveCap := roleMaxConcurrentForProfile(normRole, profile)
+	if ov, exists := e.roleCapOverride[taskID][normRole]; exists && ov > 0 {
+		effectiveCap = ov
+	}
+	return isPaused, effectiveCap
+}
+
 func (e *Engine) tryAcquireRoleSlot(taskID, role, workerName string) bool {
 	if role == "" {
 		role = "worker"
 	}
-	capLimit := roleMaxConcurrentForProfile(role, e.taskProfile(taskID))
+	profile := e.taskProfile(taskID)
 	e.roleMu.Lock()
 	defer e.roleMu.Unlock()
+	if e.rolePaused != nil && e.rolePaused[taskID] != nil && e.rolePaused[taskID][role] {
+		return false
+	}
+	capLimit := roleMaxConcurrentForProfile(role, profile)
+	if e.roleCapOverride != nil && e.roleCapOverride[taskID] != nil {
+		if ov, exists := e.roleCapOverride[taskID][role]; exists && ov > 0 {
+			capLimit = ov
+		}
+	}
 	if e.roleActive == nil {
 		e.roleActive = make(map[string]map[string]*roleWorkerMap)
 	}
@@ -136,33 +206,130 @@ func (e *Engine) releaseRoleSlot(taskID, role, workerName string) {
 	}
 }
 
-// SwarmSnapshot computes live per-role worker counts and intent queue statistics for t.
+// intentDependenciesMet checks optional payload.depends_on prerequisite intent IDs.
+// An intent can only be claimed once all declared prerequisites reach a terminal state.
+func intentDependenciesMet(t *Task, intent *db.Node) bool {
+	if t == nil || t.Store == nil || intent == nil || len(intent.Payload) == 0 {
+		return true
+	}
+	var p struct {
+		DependsOn []json.RawMessage `json:"depends_on"`
+	}
+	if err := json.Unmarshal(intent.Payload, &p); err != nil || len(p.DependsOn) == 0 {
+		return true
+	}
+	for _, raw := range p.DependsOn {
+		s := strings.Trim(strings.TrimSpace(string(raw)), `"`)
+		depID, err := strconv.ParseInt(s, 10, 64)
+		if err != nil || depID <= 0 {
+			continue
+		}
+		dep, err := t.Store.GetNode(depID)
+		if err != nil || dep == nil {
+			continue
+		}
+		switch dep.State {
+		case "done", "blocked", "exhausted", "stopped", "deleted":
+			// terminal
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// maybeEnqueueAutoVerifier automatically queues one verifier_worker intent per unverified
+// critical/high finding so scanner candidates are independently verified before final reports.
+func (e *Engine) maybeEnqueueAutoVerifier(t *Task, sourceIntentID int64, sourceRole string) {
+	if t == nil || t.Store == nil || e.m == nil || e.m.pg == nil {
+		return
+	}
+	if sourceRole == "verifier_worker" || sourceRole == "purple_team_worker" {
+		return
+	}
+	taskNum, err := strconv.ParseInt(t.ID, 10, 64)
+	if err != nil || taskNum <= 0 {
+		return
+	}
+	candidates, err := e.m.pg.ListUnverifiedHighFindings(taskNum)
+	if err != nil || len(candidates) == 0 {
+		return
+	}
+	for _, f := range candidates {
+		key := t.ID + ":" + strconv.FormatInt(f.ID, 10)
+		if _, loaded := e.autoVerifySent.LoadOrStore(key, true); loaded {
+			continue
+		}
+		summary := fmt.Sprintf("[Auto-Verify] Independently reproduce/refute %s finding #%d (%s) and report confirmed status with redacted evidence.",
+			strings.ToUpper(f.Severity), f.ID, f.VulnClass)
+		payload := map[string]any{
+			"summary":                summary,
+			"role":                   "verifier_worker",
+			"wave":                   5,
+			"auto_verify_finding_id": f.ID,
+		}
+		if sourceIntentID > 0 {
+			payload["depends_on"] = []int64{sourceIntentID}
+		}
+		if len(f.AssetIDs) > 0 {
+			payload["asset_ids"] = f.AssetIDs
+		}
+		id, err := t.Store.AddIntent(payload, 9, f.AssetIDs, "engine")
+		if err != nil {
+			e.autoVerifySent.Delete(key)
+			continue
+		}
+		if f.NodeID != nil && *f.NodeID > 0 {
+			_ = t.Store.Link(*f.NodeID, db.RelDerivedFrom, id)
+		}
+		e.emitActivity(t, db.Activity{
+			Worker:  "engine",
+			Kind:    "note",
+			Summary: fmt.Sprintf("Auto-dispatched verifier_worker intent #%d for %s finding #%d", id, strings.ToUpper(f.Severity), f.ID),
+		})
+	}
+}
+
+// SwarmSnapshot computes live per-role worker counts, wave progress, and SQL-aggregated queue statistics.
 func (e *Engine) SwarmSnapshot(t *Task) SwarmTaskSnapshot {
 	roles := agent.SwarmRoles()
 	snaps := make([]SwarmRoleSnapshot, 0, len(roles)+1)
 	idx := make(map[string]int, len(roles)+1)
 	profile := e.taskProfile(t.ID)
+
+	e.roleMu.Lock()
+	pausedMap := e.rolePaused[t.ID]
+	overrideMap := e.roleCapOverride[t.ID]
 	for _, r := range roles {
 		idx[r.Key] = len(snaps)
+		capLimit := roleMaxConcurrentForProfile(r.Key, profile)
+		if ov, ok := overrideMap[r.Key]; ok && ov > 0 {
+			capLimit = ov
+		}
 		snaps = append(snaps, SwarmRoleSnapshot{
 			Key:           r.Key,
 			Name:          r.Name,
 			Description:   r.Description,
-			MaxConcurrent: roleMaxConcurrentForProfile(r.Key, profile),
+			MaxConcurrent: capLimit,
+			Paused:        pausedMap[r.Key],
 			Workers:       []string{},
 		})
 	}
 	idx["worker"] = len(snaps)
+	workerCap := 0
+	if ov, ok := overrideMap["worker"]; ok && ov > 0 {
+		workerCap = ov
+	}
 	snaps = append(snaps, SwarmRoleSnapshot{
 		Key:           "worker",
 		Name:          "General Worker",
 		Description:   "Fallback worker pool for untagged intents.",
-		MaxConcurrent: 0,
+		MaxConcurrent: workerCap,
+		Paused:        pausedMap["worker"],
 		Workers:       []string{},
 	})
 
 	// Overlay live active slots from the engine.
-	e.roleMu.Lock()
 	byRole := e.roleActive[t.ID]
 	for role, slot := range byRole {
 		i, ok := idx[role]
@@ -176,25 +343,39 @@ func (e *Engine) SwarmSnapshot(t *Task) SwarmTaskSnapshot {
 	}
 	e.roleMu.Unlock()
 
-	// Overlay intent queue/completion counts from the task's exploration graph.
+	waves := make([]SwarmWaveSnapshot, 7)
+	for w := 0; w <= 6; w++ {
+		waves[w].Wave = w
+	}
+
+	// SQL aggregate avoids Nodes(2000) truncation on large enterprise tasks.
 	if t.Store != nil {
-		if nodes, err := t.Store.Nodes(2000); err == nil {
-			for _, n := range nodes {
-				if n.Kind != db.KindIntent {
-					continue
-				}
-				role := agent.IntentRole(n)
-				i, ok := idx[role]
+		if rows, err := t.Store.SwarmQueueStats(); err == nil {
+			for _, row := range rows {
+				roleKey, ok := agent.NormalizeSwarmRole(row.Role)
 				if !ok {
+					roleKey = "worker"
+				}
+				i, exists := idx[roleKey]
+				if !exists {
 					i = idx["worker"]
 				}
-				switch n.State {
+				w := row.Wave
+				if w < 0 || w > 6 {
+					w = 0
+				}
+				switch row.State {
 				case "open":
-					snaps[i].Queued++
+					snaps[i].Queued += row.Count
+					waves[w].Queued += row.Count
+				case "running":
+					waves[w].Active += row.Count
 				case "done":
-					snaps[i].Done++
+					snaps[i].Done += row.Count
+					waves[w].Done += row.Count
 				case "blocked", "exhausted":
-					snaps[i].Failed++
+					snaps[i].Failed += row.Count
+					waves[w].Failed += row.Count
 				}
 			}
 		}
@@ -204,6 +385,7 @@ func (e *Engine) SwarmSnapshot(t *Task) SwarmTaskSnapshot {
 		TaskID:       t.ID,
 		TotalWorkers: e.m.Workers(),
 		Roles:        snaps,
+		Waves:        waves,
 	}
 }
 

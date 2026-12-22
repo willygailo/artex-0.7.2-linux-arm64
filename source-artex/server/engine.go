@@ -137,8 +137,11 @@ type Engine struct {
 	steerBox map[int64][]string
 
 	// roleMu/roleActive enforce per-role concurrency caps across Swarm specialist workers.
-	roleMu     sync.Mutex
-	roleActive map[string]map[string]*roleWorkerMap
+	roleMu          sync.Mutex
+	roleActive      map[string]map[string]*roleWorkerMap
+	rolePaused      map[string]map[string]bool
+	roleCapOverride map[string]map[string]int
+	autoVerifySent  sync.Map // "<taskID>:<findingID>" -> true (prevents duplicate auto-verify intents)
 
 	plannerRound sync.Map // taskID -> int, planner round counter (for UI round separators)
 
@@ -1062,14 +1065,18 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 		limit:  e.emptyTurnNudgeLimit(),
 		label:  label,
 	}
+	notifyFindingFn := func(intentID int64, summary string) {
+		t.NotifyFinding(intentID, summary)
+		e.maybeEnqueueAutoVerifier(t, intentID, role)
+	}
 	e.BeginLLMCall(t.ID)
 	var reason harness.TerminalReason
 	var wrote agent.WriteCounts
 	var err error
 	if hasChatMessage {
-		reason, wrote, err = worker.ExecuteWithMessage(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich, t.NotifyFinding, requestID, message)
+		reason, wrote, err = worker.ExecuteWithMessage(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich, notifyFindingFn, requestID, message)
 	} else {
-		reason, wrote, err = worker.Execute(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich, t.NotifyFinding)
+		reason, wrote, err = worker.Execute(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich, notifyFindingFn)
 	}
 	e.EndLLMCall(t.ID)
 	// model_error 收场 → 额外重跑几次（退避后再试）。仅在意图仍属本 work、任务
@@ -1086,9 +1093,9 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 		}
 		e.BeginLLMCall(t.ID)
 		if hasChatMessage {
-			reason, wrote, err = worker.ExecuteWithMessage(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich, t.NotifyFinding, requestID, message)
+			reason, wrote, err = worker.ExecuteWithMessage(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich, notifyFindingFn, requestID, message)
 		} else {
-			reason, wrote, err = worker.Execute(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich, t.NotifyFinding)
+			reason, wrote, err = worker.Execute(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich, notifyFindingFn)
 		}
 		e.EndLLMCall(t.ID)
 	}
@@ -1285,6 +1292,9 @@ func sleepCtx(ctx context.Context, d time.Duration) (done bool) {
 func (e *Engine) claimNext(t *Task, name string) (*db.Node, string) {
 	fr, _ := t.Store.Frontier(50)
 	for _, in := range fr {
+		if !intentDependenciesMet(t, in) {
+			continue
+		}
 		role := intentRoleLabel(in)
 		if !e.tryAcquireRoleSlot(t.ID, role, name) {
 			continue

@@ -33,15 +33,26 @@ type sarifDriver struct {
 }
 
 type sarifRule struct {
-	ID               string       `json:"id"`
-	ShortDescription sarifMessage `json:"shortDescription"`
+	ID               string         `json:"id"`
+	ShortDescription sarifMessage   `json:"shortDescription"`
+	Help             *sarifMessage  `json:"help,omitempty"`
+	Properties       map[string]any `json:"properties,omitempty"`
+}
+
+type sarifLocation struct {
+	PhysicalLocation struct {
+		ArtifactLocation struct {
+			URI string `json:"uri"`
+		} `json:"artifactLocation"`
+	} `json:"physicalLocation"`
 }
 
 type sarifResult struct {
-	RuleID     string         `json:"ruleId"`
-	Level      string         `json:"level"`
-	Message    sarifMessage   `json:"message"`
-	Properties map[string]any `json:"properties,omitempty"`
+	RuleID     string          `json:"ruleId"`
+	Level      string          `json:"level"`
+	Message    sarifMessage    `json:"message"`
+	Locations  []sarifLocation `json:"locations,omitempty"`
+	Properties map[string]any  `json:"properties,omitempty"`
 }
 
 type sarifMessage struct {
@@ -59,6 +70,24 @@ func sarifLevel(severity string) string {
 	}
 }
 
+func defaultSecuritySeverity(f *db.DBFinding) string {
+	if f.CVSSScore > 0 {
+		return fmt.Sprintf("%.1f", f.CVSSScore)
+	}
+	switch strings.ToLower(f.Severity) {
+	case "critical":
+		return "9.5"
+	case "high":
+		return "7.5"
+	case "medium":
+		return "5.0"
+	case "low":
+		return "2.5"
+	default:
+		return "0.0"
+	}
+}
+
 // FindingsSARIF exports findings as SARIF 2.1.0 JSON with automatic secret redaction.
 func FindingsSARIF(fs []*db.DBFinding, generatedAt time.Time) ([]byte, error) {
 	items := append([]*db.DBFinding(nil), fs...)
@@ -69,16 +98,37 @@ func FindingsSARIF(fs []*db.DBFinding, generatedAt time.Time) ([]byte, error) {
 	results := make([]sarifResult, 0, len(items))
 
 	for _, f := range items {
-		ruleID := strings.TrimSpace(f.VulnClass)
+		ruleID := strings.TrimSpace(f.CWEID)
+		if ruleID == "" {
+			ruleID = strings.TrimSpace(f.VulnClass)
+		}
 		if ruleID == "" {
 			ruleID = fmt.Sprintf("ARTEX-F%d", f.ID)
 		}
 		if !seenRules[ruleID] {
 			seenRules[ruleID] = true
-			rules = append(rules, sarifRule{
+			tags := []string{"security", "artex"}
+			if f.CWEID != "" {
+				tags = append(tags, f.CWEID)
+			}
+			if f.OWASPCategory != "" {
+				tags = append(tags, f.OWASPCategory)
+			}
+			if f.AttackTechnique != "" {
+				tags = append(tags, f.AttackTechnique)
+			}
+			sr := sarifRule{
 				ID:               ruleID,
-				ShortDescription: sarifMessage{Text: ruleID},
-			})
+				ShortDescription: sarifMessage{Text: nz(f.VulnClass, ruleID)},
+				Properties: map[string]any{
+					"tags":              tags,
+					"security-severity": defaultSecuritySeverity(f),
+				},
+			}
+			if rem := strings.TrimSpace(f.Remediation); rem != "" {
+				sr.Help = &sarifMessage{Text: guard.RedactSecrets(rem)}
+			}
+			rules = append(rules, sr)
 		}
 		title := guard.RedactSecrets(findingTitle(f))
 		summary := guard.RedactSecrets(strings.TrimSpace(f.Summary))
@@ -86,18 +136,43 @@ func FindingsSARIF(fs []*db.DBFinding, generatedAt time.Time) ([]byte, error) {
 		if summary != "" {
 			text = title + " — " + summary
 		}
+		var locs []sarifLocation
+		if len(f.TrafficBindings) > 0 && f.TrafficBindings[0].Snapshot.URL != "" {
+			var loc sarifLocation
+			loc.PhysicalLocation.ArtifactLocation.URI = f.TrafficBindings[0].Snapshot.URL
+			locs = append(locs, loc)
+		}
+		props := map[string]any{
+			"finding_id":         f.ID,
+			"severity":           nz(f.Severity, "info"),
+			"status":             nz(f.Status, "pending"),
+			"verification_state": nz(f.VerificationState, "unverified"),
+			"seen_count":         max(1, f.SeenCount),
+			"security-severity":  defaultSecuritySeverity(f),
+			"task":               f.TaskDescription,
+			"created_at":         f.CreatedAt.UTC().Format(time.RFC3339),
+		}
+		if f.CWEID != "" {
+			props["cwe_id"] = f.CWEID
+		}
+		if f.OWASPCategory != "" {
+			props["owasp_category"] = f.OWASPCategory
+		}
+		if f.CVSSVector != "" {
+			props["cvss_vector"] = f.CVSSVector
+		}
+		if f.AttackTechnique != "" {
+			props["attack_technique"] = f.AttackTechnique
+		}
+		if f.SLADueAt != nil {
+			props["sla_due_at"] = f.SLADueAt.UTC().Format(time.RFC3339)
+		}
 		results = append(results, sarifResult{
-			RuleID:  ruleID,
-			Level:   sarifLevel(f.Severity),
-			Message: sarifMessage{Text: text},
-			Properties: map[string]any{
-				"finding_id": f.ID,
-				"severity":   nz(f.Severity, "info"),
-				"status":     nz(f.Status, "pending"),
-				"seen_count": max(1, f.SeenCount),
-				"task":       f.TaskDescription,
-				"created_at": f.CreatedAt.UTC().Format(time.RFC3339),
-			},
+			RuleID:     ruleID,
+			Level:      sarifLevel(f.Severity),
+			Message:    sarifMessage{Text: text},
+			Locations:  locs,
+			Properties: props,
 		})
 	}
 

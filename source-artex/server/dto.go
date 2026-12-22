@@ -315,6 +315,20 @@ type FindingDTO struct {
 	Name      string `json:"name,omitempty"` // 漏洞名称;为空时前端回退展示 vulnclass
 	Severity  string `json:"severity"`       // critical | high | medium | low
 	Status    string `json:"status"`         // pending | in_progress | confirmed | resolved | fixed | false_positive | ignored | duplicate | risk_accepted
+	SeenCount int    `json:"seen_count,omitempty"`
+
+	CWEID             string `json:"cwe_id,omitempty"`
+	OWASPCategory     string `json:"owasp_category,omitempty"`
+	CVSSVector        string `json:"cvss_vector,omitempty"`
+	CVSSScore         float64 `json:"cvss_score,omitempty"`
+	AttackTechnique   string `json:"attack_technique,omitempty"`
+	Remediation       string `json:"remediation,omitempty"`
+	DetectionRule     string `json:"detection_rule,omitempty"`
+	VerificationState string `json:"verification_state,omitempty"`
+	VerifiedBy        string `json:"verified_by,omitempty"`
+	VerifiedAt        string `json:"verified_at,omitempty"`
+	SLADueAt          string `json:"sla_due_at,omitempty"`
+
 	Summary   string `json:"summary"`
 	Evidence  string `json:"evidence"`
 	Report    string `json:"report,omitempty"` // 详细报告(Markdown);仅详情接口返回,列表为空
@@ -450,12 +464,28 @@ func findingFromDB(f *db.DBFinding, assets map[int64]*db.Asset) FindingDTO {
 		ReportStale: f.Report != "" && f.EvidenceVersion != f.ReportEvidenceVersion, TrafficBindings: f.TrafficBindings,
 		VulnClass: f.VulnClass,
 		Name:      f.Name,
-		Severity:  f.Severity,
-		Status:    status,
-		Summary:   f.Summary,
-		Evidence:  f.Evidence,
-		Report:    f.Report,
-		TS:        rfc3339(f.CreatedAt),
+		Severity:          f.Severity,
+		Status:            status,
+		SeenCount:         f.SeenCount,
+		CWEID:             f.CWEID,
+		OWASPCategory:     f.OWASPCategory,
+		CVSSVector:        f.CVSSVector,
+		CVSSScore:         f.CVSSScore,
+		AttackTechnique:   f.AttackTechnique,
+		Remediation:       f.Remediation,
+		DetectionRule:     f.DetectionRule,
+		VerificationState: f.VerificationState,
+		VerifiedBy:        f.VerifiedBy,
+		Summary:           f.Summary,
+		Evidence:          f.Evidence,
+		Report:            f.Report,
+		TS:                rfc3339(f.CreatedAt),
+	}
+	if f.VerifiedAt != nil {
+		d.VerifiedAt = rfc3339(*f.VerifiedAt)
+	}
+	if f.SLADueAt != nil {
+		d.SLADueAt = rfc3339(*f.SLADueAt)
 	}
 	d.Assets = findingAssetDTOs(f.AssetIDs, assets)
 	if f.TaskID != nil {

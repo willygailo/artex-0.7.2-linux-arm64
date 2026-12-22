@@ -148,6 +148,39 @@ RUN set -eux; \
       chmod -R a+rX /opt/semgrep; \
     fi
 
+# Optional Cloud/IaC/API tools (checkov, osv-scanner, grpcurl, websocat).
+# Set INSTALL_CLOUD_IAC_TOOLS=1 when building online; clean fallback when absent.
+ARG INSTALL_CLOUD_IAC_TOOLS=0
+ARG OSV_SCANNER_VERSION=1.9.2
+ARG OSV_SCANNER_SHA256=""
+ARG GRPCURL_VERSION=1.9.2
+ARG GRPCURL_SHA256=""
+ARG WEBSOCAT_VERSION=1.14.0
+ARG WEBSOCAT_SHA256=""
+RUN set -eux; \
+    if [ "${INSTALL_CLOUD_IAC_TOOLS}" = "1" ]; then \
+      verify_sha() { f="$1"; expected="$2"; if [ -n "$expected" ]; then echo "${expected}  ${f}" | sha256sum -c -; fi; }; \
+      arch="$(uname -m)"; \
+      case "$arch" in \
+        x86_64)  osv_arch="amd64"; grpc_arch="x86_64"; ws_arch="x86_64-unknown-linux-musl" ;; \
+        aarch64) osv_arch="arm64"; grpc_arch="arm64";  ws_arch="aarch64-unknown-linux-musl" ;; \
+        *) echo "Unsupported arch: $arch" >&2; exit 1 ;; \
+      esac; \
+      curl -fsSL "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_${osv_arch}" -o /tmp/osv-scanner; \
+      verify_sha /tmp/osv-scanner "${OSV_SCANNER_SHA256}"; \
+      install -m 0755 /tmp/osv-scanner /usr/local/bin/osv-scanner && rm -f /tmp/osv-scanner; \
+      curl -fsSL "https://github.com/fullstorydev/grpcurl/releases/download/v${GRPCURL_VERSION}/grpcurl_${GRPCURL_VERSION}_linux_${grpc_arch}.tar.gz" -o /tmp/grpcurl.tgz; \
+      verify_sha /tmp/grpcurl.tgz "${GRPCURL_SHA256}"; \
+      tar -xzf /tmp/grpcurl.tgz -C /usr/local/bin grpcurl && chmod 0755 /usr/local/bin/grpcurl && rm -f /tmp/grpcurl.tgz; \
+      curl -fsSL "https://github.com/vi/websocat/releases/download/v${WEBSOCAT_VERSION}/websocat.${ws_arch}" -o /tmp/websocat; \
+      verify_sha /tmp/websocat "${WEBSOCAT_SHA256}"; \
+      install -m 0755 /tmp/websocat /usr/local/bin/websocat && rm -f /tmp/websocat; \
+      python3 -m venv /opt/checkov; \
+      /opt/checkov/bin/pip install --no-cache-dir checkov; \
+      ln -sf /opt/checkov/bin/checkov /usr/local/bin/checkov; \
+      chmod -R a+rX /opt/checkov; \
+    fi
+
 # Smoke-check helper verifying binaries, templates, wordlists, and skills.
 RUN cat <<'EOF' > /usr/local/bin/artex-toolcheck
 #!/bin/sh
@@ -159,6 +192,7 @@ for c in curl openssl jq whois dig host nmap httpx nuclei ffuf katana subfinder 
          gau waybackurls assetfinder gospider hakrawler jsluice qsreplace unfurl anew \
          subzy favirecon mantra sslscan dnsrecon wafw00f whatweb gobuster arjun \
          sqlmap dalfox rg python3 bbot gitleaks trufflehog feroxbuster testssl.sh trivy syft semgrep \
+         checkov osv-scanner grpcurl websocat \
          zano-cfleak cloudrip cloakquest3r origin-ip-bypass; do
   if command -v "$c" >/dev/null 2>&1; then
     printf "  [OK]      %-18s %s\n" "$c" "$(command -v "$c")"
