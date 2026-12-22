@@ -2,7 +2,7 @@
 
 ## Recommended: Unified Single-Build Setup (`0.3.15-unified`)
 
-Complete step-by-step guide to set up **all 6 containers** (plus optional `lab` and `scan` profiles) on a fresh machine using the unified self-contained build from [`source-artex/`](source-artex/) (`artex-unified:0.3.15-unified`, **full English UI & AI**, **15 role-based Swarm specialist workers with Wave 0–6 gating & auto-verification**, **`ingest_scan_output` (11 formats)**, **6 Methodology Playbooks**, **Task-Scoped RoE override**, **DB finding deduplication & CWE/OWASP/CVSS/ATT&CK/SLA metadata**, **expanded secret redaction**, non-root **`UID 10001`**, persistent `./data/keys/jwt.key`, **43+ CLI tools**, `/opt/nuclei-templates`, `/opt/wordlists`, **36 skills**, **Playwright MCP**, and **ScopeSentry `v1.9.4`** — zero `ghcr.io/baarai/*` dependency).
+Complete step-by-step guide to set up **all 6 containers** (plus optional `lab` and `scan` profiles) on a fresh machine using the unified self-contained build from [`source-artex/`](source-artex/) (`artex-unified:0.3.15-unified`, **full English UI & AI**, **15 role-based Swarm specialist workers with Wave 0–6 gating & auto-verification**, **`ingest_scan_output` (11 formats)**, **6 Methodology Playbooks**, **Task-Scoped RoE override**, **PoC Proof Gate & SHA-256 `proof_hash`**, **8-domain Hardening Baseline Scorecard**, **on-demand & stop-time `task_reports` snapshots (`Generate Report` / `Stop & Report`)**, **DB finding deduplication & CWE/OWASP/CVSS/ATT&CK/SLA metadata**, **expanded secret redaction**, non-root **`UID 10001`**, persistent `./data/keys/jwt.key`, **43+ CLI tools**, `/opt/nuclei-templates`, `/opt/wordlists`, **36 skills**, **Playwright MCP**, and **ScopeSentry `v1.9.4`** — zero `ghcr.io/baarai/*` dependency).
 
 ### Prerequisites
 
@@ -81,9 +81,10 @@ docker run --rm -v "$PWD/data:/data" postgres:16-alpine \
 docker compose build artex
 docker compose up -d
 
-# Optional: include missing skill tools (gitleaks, trufflehog, feroxbuster, testssl.sh)
-# and DevSecOps tools (trivy, syft, semgrep)
-# INSTALL_SKILL_TOOLS=1 INSTALL_DEVSECOPS_TOOLS=1 docker compose build artex && docker compose up -d artex
+# Optional: include skill tools (gitleaks 8.24.2, trufflehog 3.88.14, feroxbuster 2.11.0, testssl.sh v3.2.5 -> /opt/testssl.sh),
+# DevSecOps tools (trivy v0.77.0, syft 1.20.0, semgrep 1.190.0), and Cloud/IaC/API tools (checkov 3.4.15, osv-scanner 1.9.2, grpcurl v1.9.2, websocat 1.14.0)
+# → Produces 54 [OK] tools in artex-toolcheck (43 core + 11 optional). Note: .env sets INSTALL_ORIGIN_IP_TOOLS=0 and INCLUDE_BBOT=0 by default.
+# INSTALL_SKILL_TOOLS=1 INSTALL_DEVSECOPS_TOOLS=1 INSTALL_CLOUD_IAC_TOOLS=1 docker compose build artex && docker compose up -d artex
 ```
 
 *(Optional isolated lab target for safe end-to-end Swarm smoke testing — zero internet egress:)*
@@ -152,7 +153,12 @@ docker exec artex curl -sS --max-time 5 -X POST http://playwright-mcp:8931/mcp \
 2. Create a task with your **explicitly authorized** target scope and goal (standard TLDs such as `.ph`, `.io`, and `.com` are allowed by default).
    - For explicitly contracted **`.gov` / `.edu`** targets, open **Task Detail → Overview → Authorization & RoE**, enter Client, Authorization / Ticket Ref, Approver, Expiration Date, Engagement Profile (`Conservative` / `Standard` / `Thorough-Authorized`), and add exact host/IP/URL or bounded CIDR (`/24+` IPv4, `/64+` IPv6) allowlist entries. All overrides are audit-logged.
 3. Optional: open [Prompt.md](Prompt.md), replace `{'URL/IP/DOMAIN'}` with your authorized target, and paste the one-shot Wave 0–6 autonomous Swarm prompt into the task Goal.
-4. Monitor live progress in the **Swarm Specialists** card on **Task Detail → Overview**, and export redacted reports from **Findings → Export** (**Markdown**, **Markdown ZIP**, **CSV**, **JSON**, **SARIF 2.1.0**, or **HTML Executive Report**).
+4. Monitor live progress in the **Swarm Specialists** card on **Task Detail → Overview** (with live Wave 0–6 progress, SSE refresh, and per-role Pause/Resume + `-`/`+` concurrency override).
+5. Generate proof-backed reports **anytime**:
+   - Click **`Generate Report`** in the Task Detail header while running (saves a `live` snapshot in `task_reports`), or **`Stop & Report`** to pause execution and automatically save an interim `paused` snapshot.
+   - Open **Task Detail → Report** to preview safely offline, toggle **Include Appendix: Unverified / Weak-Proof Leads**, and download **HTML (Print-to-PDF)**, **Markdown**, **Evidence ZIP** (includes `SUMMARY_REPORT.md`, `HARDENING_CHECKLIST.md`, `REPORT.html`, `REPORT.sarif.json`, and SHA-256 `PROOF_MANIFEST.txt`), **SARIF 2.1.0**, **JSON**, or **CSV**.
+   - Open any finding detail page to inspect its **Proof-of-Concept & Hardening Pack** card (`Proof Grade`, `SHA-256 Proof Hash`, `PoC Steps`, `Reproduce Command`, `Baseline vs. Observed Output`, `Hardening Snippet`, and `Retest Verification Command`).
+   - Global cross-task exports also remain available under **Findings → Export**.
 
 ### Common Gotchas & Quick Fixes
 
@@ -179,13 +185,11 @@ docker exec artex curl -sS --max-time 5 -X POST http://playwright-mcp:8931/mcp \
 docker compose build artex && docker compose up -d artex
 docker image prune -f
 
-# Full fresh wipe of ARTEX stack ONLY (does NOT affect unrelated containers/projects)
-docker compose --profile browser --profile scopesentry --profile scan --profile lab down -v --rmi local
-docker image prune -f
-docker run --rm -v "$PWD/data:/target" postgres:16-alpine \
-  sh -c 'rm -rf /target/artex/* /target/keys/* /target/scopesentry/* && mkdir -p /target/artex/traffic /target/artex/sessions /target/artex/transcripts /target/keys /target/scopesentry/files /target/scopesentry/images /target/scopesentry/uploads /target/scopesentry/mongodb /target/scopesentry/redis && chown -R 10001:10001 /target/artex /target/keys'
+# Full fresh wipe / cleanup guide (ARTEX-only, keeps unrelated containers safe):
+# See full-clean.md
 ```
 
+- **Complete ARTEX-only teardown & clean wipe guide:** see [full-clean.md](full-clean.md)
 - **Online/CI multi-stage build (no `.docker-staging/`):** use [`source-artex/Dockerfile.from-source`](source-artex/Dockerfile.from-source)
 - **Daily operations, tuning vars & backups:** see [Docker-Run.md](Docker-Run.md)
 

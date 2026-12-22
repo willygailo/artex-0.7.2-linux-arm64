@@ -12,7 +12,7 @@ FROM python:3.12-slim-bookworm
 ARG ARTEX_VERSION=0.3.15-unified
 LABEL org.opencontainers.image.title="ARTEX Unified" \
       org.opencontainers.image.version="${ARTEX_VERSION}" \
-      org.opencontainers.image.description="Self-contained non-root ARTEX (Go + Next.js) with 27+ recon tools, templates, sqlmap, 23 skills, and wordlists"
+      org.opencontainers.image.description="Self-contained non-root ARTEX (Go + Next.js) with 43+ core tools (+ optional packs), templates, sqlmap, 36 skills, and wordlists"
 
 # Core CLI + DNS/TLS/web-audit packages from Debian bookworm (matches cached layer!).
 RUN set -eux; \
@@ -100,7 +100,8 @@ ARG TRUFFLEHOG_VERSION=3.88.14
 ARG TRUFFLEHOG_SHA256=""
 ARG FEROXBUSTER_VERSION=2.11.0
 ARG FEROXBUSTER_SHA256=""
-ARG TESTSSL_COMMIT=c00bc0f4d180a168fb641d58c5f0b67e1cf198c0
+ARG TESTSSL_VERSION=3.2.5
+ARG TESTSSL_SHA256=""
 RUN set -eux; \
     if [ "${INSTALL_SKILL_TOOLS}" = "1" ]; then \
       export DEBIAN_FRONTEND=noninteractive; \
@@ -121,14 +122,19 @@ RUN set -eux; \
       curl -fsSL "https://github.com/epi052/feroxbuster/releases/download/v${FEROXBUSTER_VERSION}/${fb_arch}-linux-feroxbuster.zip" -o /tmp/ferox.zip; \
       verify_sha /tmp/ferox.zip "${FEROXBUSTER_SHA256}"; \
       unzip -o /tmp/ferox.zip -d /usr/local/bin feroxbuster && chmod 0755 /usr/local/bin/feroxbuster && rm -f /tmp/ferox.zip; \
-      curl -fsSL "https://raw.githubusercontent.com/drwetter/testssl.sh/${TESTSSL_COMMIT}/testssl.sh" -o /usr/local/bin/testssl.sh; \
-      chmod 0755 /usr/local/bin/testssl.sh && ln -sf /usr/local/bin/testssl.sh /usr/local/bin/testssl; \
+      curl -fsSL "https://github.com/testssl/testssl.sh/archive/refs/tags/v${TESTSSL_VERSION}.tar.gz" -o /tmp/testssl.tgz; \
+      verify_sha /tmp/testssl.tgz "${TESTSSL_SHA256}"; \
+      rm -rf /opt/testssl.sh && mkdir -p /opt/testssl.sh; \
+      tar -xzf /tmp/testssl.tgz --strip-components=1 -C /opt/testssl.sh && rm -f /tmp/testssl.tgz; \
+      chmod -R a+rX /opt/testssl.sh && chmod 0755 /opt/testssl.sh/testssl.sh; \
+      ln -sf /opt/testssl.sh/testssl.sh /usr/local/bin/testssl.sh; \
+      ln -sf /opt/testssl.sh/testssl.sh /usr/local/bin/testssl; \
       rm -rf /var/lib/apt/lists/*; \
     fi
 
 # Optional heavy DevSecOps tools (trivy, syft, semgrep) for supply-chain-sbom skill.
 ARG INSTALL_DEVSECOPS_TOOLS=0
-ARG TRIVY_VERSION=0.59.1
+ARG TRIVY_VERSION=0.77.0
 ARG SYFT_VERSION=1.20.0
 RUN set -eux; \
     if [ "${INSTALL_DEVSECOPS_TOOLS}" = "1" ]; then \
@@ -162,8 +168,8 @@ RUN set -eux; \
       verify_sha() { f="$1"; expected="$2"; if [ -n "$expected" ]; then echo "${expected}  ${f}" | sha256sum -c -; fi; }; \
       arch="$(uname -m)"; \
       case "$arch" in \
-        x86_64)  osv_arch="amd64"; grpc_arch="x86_64"; ws_arch="x86_64-unknown-linux-musl" ;; \
-        aarch64) osv_arch="arm64"; grpc_arch="arm64";  ws_arch="aarch64-unknown-linux-musl" ;; \
+        x86_64)  osv_arch="amd64"; grpc_arch="x86_64"; ws_file="websocat.x86_64-unknown-linux-musl" ;; \
+        aarch64) osv_arch="arm64"; grpc_arch="arm64";  ws_file="websocat_max.aarch64-unknown-linux-musl" ;; \
         *) echo "Unsupported arch: $arch" >&2; exit 1 ;; \
       esac; \
       curl -fsSL "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_${osv_arch}" -o /tmp/osv-scanner; \
@@ -172,7 +178,7 @@ RUN set -eux; \
       curl -fsSL "https://github.com/fullstorydev/grpcurl/releases/download/v${GRPCURL_VERSION}/grpcurl_${GRPCURL_VERSION}_linux_${grpc_arch}.tar.gz" -o /tmp/grpcurl.tgz; \
       verify_sha /tmp/grpcurl.tgz "${GRPCURL_SHA256}"; \
       tar -xzf /tmp/grpcurl.tgz -C /usr/local/bin grpcurl && chmod 0755 /usr/local/bin/grpcurl && rm -f /tmp/grpcurl.tgz; \
-      curl -fsSL "https://github.com/vi/websocat/releases/download/v${WEBSOCAT_VERSION}/websocat.${ws_arch}" -o /tmp/websocat; \
+      curl -fsSL "https://github.com/vi/websocat/releases/download/v${WEBSOCAT_VERSION}/${ws_file}" -o /tmp/websocat; \
       verify_sha /tmp/websocat "${WEBSOCAT_SHA256}"; \
       install -m 0755 /tmp/websocat /usr/local/bin/websocat && rm -f /tmp/websocat; \
       python3 -m venv /opt/checkov; \
