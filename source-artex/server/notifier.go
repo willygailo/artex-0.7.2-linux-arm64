@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/notify"
 )
 
@@ -432,10 +433,10 @@ func (n *Notifier) itemFor(ctx context.Context, snap notify.Snapshot, baseURL st
 	}
 	item := notify.Item{
 		FindingID:  snap.FindingID,
-		Name:       snap.Name,
+		Name:       guard.RedactSecrets(snap.Name),
 		VulnClass:  snap.VulnClass,
 		Severity:   snap.Severity,
-		Summary:    snap.Summary,
+		Summary:    guard.RedactSecrets(snap.Summary),
 		Assets:     assets,
 		FromStatus: snap.FromStatus,
 		ToStatus:   snap.ToStatus,

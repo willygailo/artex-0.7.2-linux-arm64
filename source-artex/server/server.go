@@ -331,6 +331,11 @@ func (s *Server) agentMaxTurns(key string) int {
 		return envTurnBudgetFallback(key)
 	}
 	a, err := s.m.pg.GetAgentByKey(key)
+	if (err != nil || a == nil || a.MaxTurns <= 0) && key != "worker" {
+		if _, isSwarm := agent.LookupSwarmRole(key); isSwarm {
+			a, err = s.m.pg.GetAgentByKey("worker")
+		}
+	}
 	if err != nil || a == nil || a.MaxTurns <= 0 {
 		return envTurnBudgetFallback(key)
 	}
@@ -736,6 +741,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/tasks/{id}/assets", s.attachTaskAssets)
 	mux.HandleFunc("DELETE /api/tasks/{id}/assets/{assetID}", s.detachTaskAsset)
 	mux.HandleFunc("GET /api/tasks/{id}/intent-assets", s.taskIntentAssets)
+	mux.HandleFunc("GET /api/tasks/{id}/swarm", s.taskSwarm)
 
 	// 工作空间文件管理器（针对 workDir）
 	mux.HandleFunc("GET /api/workspace/list", s.wsList)

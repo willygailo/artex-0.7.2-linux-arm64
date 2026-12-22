@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/guard"
 )
 
 // Input bundles what the report needs.
@@ -49,6 +50,8 @@ var sevRank = map[string]int{"critical": 0, "high": 1, "medium": 2, "low": 3, ""
 func Markdown(in Input) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Penetration Test Report — %s\n\n", nz(in.Title, "Untitled Task"))
+	fmt.Fprintf(&b, "- **Platform**: ARTEX (Developer: Willy Gailo)\n")
+	fmt.Fprintf(&b, "- **Authorization**: Authorized scoped assessment\n")
 	fmt.Fprintf(&b, "- **Goal**: %s\n", nz(in.Goal, "(unspecified)"))
 	fmt.Fprintf(&b, "- **Generated at**: %s\n\n", in.GeneratedAt.Format("2006-01-02 15:04:05"))
 
@@ -81,9 +84,9 @@ func Markdown(in Input) string {
 		sort.SliceStable(fs, func(i, j int) bool { return sevRank[fs[i].Severity] < sevRank[fs[j].Severity] })
 		for i, f := range fs {
 			fmt.Fprintf(&b, "### %d. [%s] %s\n\n", i+1, strings.ToUpper(nz(f.Severity, "info")), nz(f.Name, nz(f.VulnClass, "Uncategorized")))
-			fmt.Fprintf(&b, "%s\n\n", nz(f.Summary, ""))
+			fmt.Fprintf(&b, "%s\n\n", guard.RedactSecrets(nz(f.Summary, "")))
 			if f.PoC != "" {
-				fmt.Fprintf(&b, "**PoC / Evidence:**\n\n```\n%s\n```\n\n", f.PoC)
+				fmt.Fprintf(&b, "**PoC / Evidence:**\n\n```\n%s\n```\n\n", guard.RedactSecrets(f.PoC))
 			}
 		}
 	}

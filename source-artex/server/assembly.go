@@ -293,6 +293,34 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 			log.Printf("[tools] seed %s failed: %v", t.Name(), err)
 		}
 	}
+	// Ensure all Swarm specialist workers receive the built-in worker & traffic tools
+	// once on startup (insert-only; user unbinds survive subsequent restarts).
+	const swarmToolsFlag = "swarm_tool_bindings_v1"
+	if v, _, err := pg.GetSetting(swarmToolsFlag); err == nil && v != "true" {
+		workerToolKeys := make([]string, 0)
+		for _, s := range agent.BuiltinToolSeeds() {
+			for _, ak := range s.Agents {
+				if ak == "worker" {
+					workerToolKeys = append(workerToolKeys, s.Key)
+					break
+				}
+			}
+		}
+		for _, t := range traffic.SeedToolMetas() {
+			workerToolKeys = append(workerToolKeys, t.Name())
+		}
+		allOK := true
+		for _, role := range agent.SwarmRoles() {
+			if err := pg.AddAgentToToolBinding(role.Key, workerToolKeys); err != nil {
+				log.Printf("[tools] bind swarm role %s failed: %v", role.Key, err)
+				allOK = false
+			}
+		}
+		if allOK {
+			_ = pg.SetSetting(swarmToolsFlag, "true")
+			log.Printf("[tools] bound %d worker/traffic tools to %d Swarm specialist roles", len(workerToolKeys), len(agent.SwarmRoles()))
+		}
+	}
 	const englishToolsFlag = "english_tools_v1"
 	if v, _, err := pg.GetSetting(englishToolsFlag); err == nil && v != "true" {
 		type toolSeed struct {

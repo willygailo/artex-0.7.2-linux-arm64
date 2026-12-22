@@ -112,7 +112,7 @@ First, **accurately extract ` + "`task_id`" + `, the exploration node ` + "`node
 // when an agent has no prompt yet), so the DB becomes the authoritative, editable
 // source while the same string stays as the in-code render fallback.
 func BuiltinPromptSeeds() map[string]string {
-	return map[string]string{
+	out := map[string]string{
 		"goals":     goalsDefaultTmpl,
 		"planner":   plannerDefaultTmpl,
 		"mainagent": mainAgentDefaultTmpl,
@@ -120,4 +120,8 @@ func BuiltinPromptSeeds() map[string]string {
 		"auto":      autoDefaultTmpl,
 		"pentest":   pentestDefaultTmpl,
 	}
+	for _, r := range SwarmRoles() {
+		out[r.Key] = r.DefaultPrompt
+	}
+	return out
 }

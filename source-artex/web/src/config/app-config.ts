@@ -5,9 +5,9 @@ const currentYear = new Date().getFullYear();
 export const APP_CONFIG = {
   name: "ARTEX",
   version: packageJson.version,
-  copyright: `© ${currentYear}, ARTEX.`,
+  copyright: `© ${currentYear}, ARTEX — Developed by Willy Gailo.`,
   meta: {
     title: "ARTEX — Autonomous Penetration Testing Console",
-    description: "LLM-powered autonomous penetration testing console",
+    description: "LLM-powered authorized multi-agent Swarm penetration testing console by Willy Gailo",
   },
 };

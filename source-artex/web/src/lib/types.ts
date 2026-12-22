@@ -1610,3 +1610,21 @@ export interface InterceptExecution {
   seq: number;
   items: Activity[];
 }
+
+export interface SwarmRoleStatus {
+  key: string;
+  name: string;
+  description?: string;
+  max_concurrent: number;
+  active: number;
+  queued: number;
+  done: number;
+  failed: number;
+  workers: string[];
+}
+
+export interface TaskSwarmStatus {
+  task_id: string;
+  total_workers: number;
+  roles: SwarmRoleStatus[];
+}

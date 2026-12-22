@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/guard"
 )
 
 // 发现页「导出」用的渲染:把一批 findings 表行渲染成汇总 Markdown、单条 Markdown、
@@ -40,6 +41,8 @@ func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
 
 	var b strings.Builder
 	b.WriteString("# Findings Summary Report\n\n")
+	b.WriteString("- **Platform**: ARTEX (Developer: Willy Gailo)\n")
+	b.WriteString("- **Authorization**: Authorized scoped assessment\n")
 	fmt.Fprintf(&b, "- **Generated at**: %s\n", generatedAt.Format("2006-01-02 15:04:05"))
 	fmt.Fprintf(&b, "- **Total findings**: %d\n\n", len(items))
 
@@ -74,14 +77,14 @@ func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
 		}
 		fmt.Fprintf(&b, "- **Discovered at**: %s\n\n", f.CreatedAt.Format("2006-01-02 15:04:05"))
 		if s := strings.TrimSpace(f.Summary); s != "" {
-			fmt.Fprintf(&b, "%s\n\n", s)
+			fmt.Fprintf(&b, "%s\n\n", guard.RedactSecrets(s))
 		}
 		if e := strings.TrimSpace(f.Evidence); e != "" {
-			fmt.Fprintf(&b, "**Evidence:**\n\n```\n%s\n```\n\n", e)
+			fmt.Fprintf(&b, "**Evidence:**\n\n```\n%s\n```\n\n", guard.RedactSecrets(e))
 		}
 		if rep := strings.TrimSpace(f.Report); rep != "" {
 			b.WriteString("**Detailed Report:**\n\n")
-			b.WriteString(rep)
+			b.WriteString(guard.RedactSecrets(rep))
 			b.WriteString("\n\n")
 		}
 		b.WriteString(findingTrafficMarkdown(f, false))

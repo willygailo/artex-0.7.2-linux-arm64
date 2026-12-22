@@ -341,7 +341,8 @@ No duplicates, no filler—but when goals remain unmet and deeper uncovered tech
 
 func plannerSystem(goal, dataDir, workDir string) string {
 	body := renderSystem("planner", plannerDefaultTmpl, PlannerVars{Goal: goal, DataDir: dataDir, Now: nowStr()})
-	return body + artifactSpec(workDir)
+	swarmBlock := "\n\n**Swarm specialist roles (`add_intent.role`)**: Assign the best-fitting specialist role to each intent so ARTEX executes them in parallel with dedicated tools, skills, and per-role concurrency caps:\n" + SwarmRolePromptSummary()
+	return body + swarmBlock + artifactSpec(workDir)
 }
 
 // Plan runs one planning round. emit, if non-nil, receives the planner's execution

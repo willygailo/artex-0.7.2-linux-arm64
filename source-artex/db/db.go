@@ -211,6 +211,13 @@ var builtinAgents = []builtinAgent{
 	{"auto", "Auto", "assistant", "Platform operations assistant: manages tasks (create/view/pause/hint) and assets with tools, and creates/edits skills, custom tools, and MCP servers.", nil, false, nil},
 	// 渗透测试:内置「独立渗透」agent。经对话页驱动,一人从侦察到收尾走完整条渗透链,自己规划自己执行自己验证。默认开启交互式 shell。
 	{"pentest", "Pentest", "assistant", "Autonomous pentest agent: runs the full chain end-to-end (recon -> attack surface -> exploitation -> verification -> wrap-up), planning, executing, and adversarially verifying on its own.", nil, true, intp(0)},
+	// ARTEX Swarm specialist workers (dispatched by Planner via add_intent.role).
+	{"recon-worker", "Recon Worker", "worker", "Authorized DNS, subdomain, HTTP/TLS inventory, and origin exposure reconnaissance specialist.", nil, true, nil},
+	{"service-worker", "Service Worker", "worker", "Authorized port, network service, and banner enumeration specialist (nmap/naabu/sslscan).", nil, true, nil},
+	{"nuclei-worker", "Nuclei Worker", "worker", "Authorized template-based vulnerability scanning and false-positive triage specialist (nuclei).", nil, true, nil},
+	{"webapp-worker", "WebApp/API Worker", "worker", "Authorized web application, content discovery, and API security review specialist.", nil, true, nil},
+	{"secrets-worker", "Secrets Worker", "worker", "Exposed credentials, API keys, tokens, and sensitive config hygiene specialist (with mandatory masking).", nil, true, nil},
+	{"verifier-worker", "Verifier Worker", "worker", "Independent finding verification specialist to eliminate false positives before confirmation.", nil, true, nil},
 }
 
 // seedBuiltins inserts the fixed built-in agents and their variable catalog (idempotent).
@@ -322,7 +329,17 @@ ON CONFLICT DO NOTHING`, r.kind, r.pattern, r.note); err != nil {
 // declares `mcps: ScopeSentry`, which only takes effect once it's made visible and
 // that MCP is enabled/configured.
 var builtinSkillVisibility = map[string][]string{
-	"api-recon": {"auto", "pentest", "worker"},
+	"api-recon":             {"auto", "pentest", "worker", "webapp-worker"},
+	"dns-audit":             {"recon-worker"},
+	"web-tls-headers":       {"recon-worker"},
+	"origin-ip-reveal":      {"recon-worker"},
+	"network-service-recon": {"service-worker"},
+	"nuclei-scan":           {"nuclei-worker"},
+	"web-content-discovery": {"webapp-worker"},
+	"api-security":          {"webapp-worker"},
+	"web-app-testing":       {"webapp-worker"},
+	"secrets-hygiene":       {"secrets-worker"},
+	"finding-evidence":      {"verifier-worker"},
 }
 
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default

@@ -134,6 +134,10 @@ type Engine struct {
 	steerMu  sync.Mutex
 	steerBox map[int64][]string
 
+	// roleMu/roleActive enforce per-role concurrency caps across Swarm specialist workers.
+	roleMu     sync.Mutex
+	roleActive map[string]map[string]*roleWorkerMap
+
 	plannerRound sync.Map // taskID -> int, planner round counter (for UI round separators)
 
 	// 任务级超时(见 docs/任务级超时与收尾设计.md):
@@ -963,11 +967,12 @@ func (e *Engine) workerLoop(ctx context.Context, t *Task, name string) {
 // runIntent. Returns false when nothing was claimable. The pool worker loop is its
 // only caller.
 func (e *Engine) runWorkerStep(ctx context.Context, t *Task, name string, worker *agent.Worker) bool {
-	intent := e.claimNext(t, name)
+	intent, role := e.claimNext(t, name)
 	if intent == nil {
 		return false
 	}
-	log.Printf("[worker %s] task %s claimed intent #%d", name, t.ID, intent.ID)
+	defer e.releaseRoleSlot(t.ID, role, name)
+	log.Printf("[worker %s][%s] task %s claimed intent #%d", name, role, t.ID, intent.ID)
 	return e.runIntent(ctx, t, name, worker, intent, "", "")
 }
 
@@ -1002,7 +1007,8 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 		a.NodeID, a.Worker = &nid, name
 		emit(a)
 	}
-	label := fmt.Sprintf("%s · #%d", name, iid)
+	role := intentRoleLabel(intent)
+	label := formatWorkerLabel(name, role, iid)
 	workCtx = intercept.WithTaskContext(workCtx, t.ID, label, taskEmit)
 	// nudges 有意建在 model_error 重跑循环之外:空转续跑的上限是「这条意图」的总量，
 	// 重跑一轮不该把额度清零重来。
@@ -1234,12 +1240,17 @@ func sleepCtx(ctx context.Context, d time.Duration) (done bool) {
 	}
 }
 
-func (e *Engine) claimNext(t *Task, name string) *db.Node {
-	fr, _ := t.Store.Frontier(20)
+func (e *Engine) claimNext(t *Task, name string) (*db.Node, string) {
+	fr, _ := t.Store.Frontier(50)
 	for _, in := range fr {
-		if ok, _ := t.Store.ClaimIntent(in.ID, name); ok {
-			return in
+		role := intentRoleLabel(in)
+		if !e.tryAcquireRoleSlot(t.ID, role, name) {
+			continue
 		}
+		if ok, _ := t.Store.ClaimIntent(in.ID, name); ok {
+			return in, role
+		}
+		e.releaseRoleSlot(t.ID, role, name)
 	}
-	return nil
+	return nil, ""
 }

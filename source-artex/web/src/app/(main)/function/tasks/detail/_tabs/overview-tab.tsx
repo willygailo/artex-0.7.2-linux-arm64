@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 
 import { StatusBadge } from "@/components/status-badge";
+import { SwarmStatusCard } from "@/components/swarm-status-card";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -945,6 +946,9 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           ) : null}
         </CardContent>
       </Card>
+
+      {/* Swarm Specialists */}
+      {task?.id ? <SwarmStatusCard taskId={task.id} /> : null}
 
       {/* Work set */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">

@@ -1023,6 +1023,7 @@ type intentItem struct {
 	AssetIDs  []json.RawMessage `json:"asset_ids"`
 	ParentIDs []json.RawMessage `json:"parent_ids"`
 	Priority  int               `json:"priority"`
+	Role      string            `json:"role,omitempty"`
 }
 
 // addOneIntent 创建一条意图节点并连上游血缘，返回 id。
@@ -1064,7 +1065,14 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 			return 0, fmt.Errorf("%s", b.String())
 		}
 	}
+	role, ok := NormalizeSwarmRole(it.Role)
+	if !ok {
+		return 0, fmt.Errorf("unknown swarm role %q: valid roles are recon-worker, service-worker, nuclei-worker, webapp-worker, secrets-worker, verifier-worker, or worker", it.Role)
+	}
 	payload := map[string]any{"summary": it.Summary}
+	if role != "" && role != "worker" {
+		payload["role"] = role
+	}
 	if len(anchors) > 0 {
 		payload["asset_ids"] = anchors
 	}
@@ -1097,6 +1105,7 @@ func (t *ToolSet) addIntent() actool.CoreTool {
 			"asset_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Target asset id(s) to test/attack for this direction (**pass whenever possible**, 0/1/multiple; these are asset ids returned by list_assets, not exploration node ids): which assets (sites/endpoints/parameters/hosts, etc.) this exploration direction targets. Whenever the direction focuses on specific assets, be sure to include them — this is the structured marker of which targets this exploration hits, used for coverage deduplication and linking intents into the asset chain. Leave empty only for purely global reconnaissance with no specific target asset."},
 			"parent_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Upstream anchor id(s) (optional, 0/1/multiple): which confirmed fact/finding node(s) this direction derives from. **Only existing fact/finding node ids are allowed — never intents/goals/hints** — intents must be anchored in confirmed knowledge (discovery-driven, not ungrounded planning). Pass multiple when several facts combine into a new intent; leave empty for top-level new reconnaissance directions (automatically linked to the task's origin fact)."},
 			"priority":   intp("Priority 0-10, default 5"),
+			"role":       map[string]any{"type": "string", "description": "Optional Swarm specialist worker role (defaults to generic 'worker').", "enum": []string{"worker", "recon-worker", "service-worker", "nuclei-worker", "webapp-worker", "secrets-worker", "verifier-worker"}},
 		}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
