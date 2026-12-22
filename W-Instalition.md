@@ -2,7 +2,7 @@
 
 ## Recommended: Unified Single-Build Setup (`0.3.15-unified`)
 
-Complete step-by-step guide to set up **all 6 containers** on a fresh machine using the unified self-contained build from [`source-artex/`](source-artex/) (`artex-unified:0.3.15-unified`, non-root **`UID 10001`**, persistent `./data/keys/jwt.key`, **43 CLI tools**, `/opt/nuclei-templates`, `/opt/wordlists`, **23 skills**, **Playwright MCP**, and **ScopeSentry `v1.9.4`** — zero `ghcr.io/baarai/*` dependency).
+Complete step-by-step guide to set up **all 6 containers** (plus optional `lab` and `scan` profiles) on a fresh machine using the unified self-contained build from [`source-artex/`](source-artex/) (`artex-unified:0.3.15-unified`, **full English UI & AI**, **11 role-based Swarm specialist workers**, **Task-Scoped RoE override**, **DB finding deduplication**, **automatic secret redaction**, non-root **`UID 10001`**, persistent `./data/keys/jwt.key`, **43+ CLI tools**, `/opt/nuclei-templates`, `/opt/wordlists`, **29 skills**, **Playwright MCP**, and **ScopeSentry `v1.9.4`** — zero `ghcr.io/baarai/*` dependency).
 
 ### Prerequisites
 
@@ -47,12 +47,17 @@ ARTEX_LLM_PROVIDER=openai
 ARTEX_LLM_BASE_URL=https://integrate.api.nvidia.com/v1
 ARTEX_LLM_MODEL=qwen/qwen4-35b-a3b
 
-# Hardening, pacing & timeout controls
+# Hardening, secret redaction, pacing & timeout controls
 ARTEX_UNTRUSTED_BOUNDARY=1
+ARTEX_REDACT_SECRETS=1
 ARTEX_FAILLOOP_REPEAT=3
 ARTEX_ANTIPOLL_REPEAT=3
 ARTEX_LLM_RESPONSE_HEADER_TIMEOUT=5m
 ARTEX_LLM_STREAM_IDLE_TIMEOUT=3m
+
+# Optional Dockerfile build flags (set to 1 when building online)
+# INSTALL_SKILL_TOOLS=1       # adds gitleaks, trufflehog, feroxbuster, testssl.sh
+# INSTALL_DEVSECOPS_TOOLS=1   # adds trivy, syft, semgrep
 
 # Required when enabling --profile scopesentry
 MONGO_INITDB_ROOT_USERNAME=admin
@@ -64,15 +69,25 @@ REDIS_PASSWORD=<generated-password>
 
 ```bash
 # Compile source-artex & stage local recon tools, nuclei-templates, and sqlmap into .docker-staging/
-./scripts/stage-tools.sh                 # add --with-frontend after Next.js edits
+./scripts/stage-tools.sh                          # binary + local tools
+ARTEX_SKIP_NPM_CI=1 ./scripts/stage-tools.sh --with-frontend --binary-only  # after UI + Go edits
 
 # Create persistent writable dirs owned by non-root UID 10001
 docker run --rm -v "$PWD/data:/data" postgres:16-alpine \
-  sh -c 'mkdir -p /data/artex /data/keys && chown -R 10001:10001 /data/artex /data/keys && chmod 700 /data/keys'
+  sh -c 'mkdir -p /data/artex/traffic /data/artex/sessions /data/artex/transcripts /data/keys && chown -R 10001:10001 /data/artex /data/keys && chmod 700 /data/keys'
 
 # Build unified image (~15–30s with cached base) and start core stack
 docker compose build artex
 docker compose up -d
+
+# Optional: include missing skill tools (gitleaks, trufflehog, feroxbuster, testssl.sh)
+# and DevSecOps tools (trivy, syft, semgrep)
+# INSTALL_SKILL_TOOLS=1 INSTALL_DEVSECOPS_TOOLS=1 docker compose build artex && docker compose up -d artex
+```
+
+*(Optional isolated lab target for safe end-to-end Swarm smoke testing — zero internet egress:)*
+```bash
+docker compose -f docker-compose.yml -f docker-compose.lab.yml --profile lab up -d
 ```
 
 ### Step 3: Start Optional Sidecars (`ScopeSentry` + `Playwright MCP`)
@@ -92,14 +107,18 @@ docker logs scope-sentry | head -n 40
 
 Once both sidecars are up, set `COMPOSE_PROFILES=browser,scopesentry` in `.env` so future `docker compose up -d` starts all 6 containers together automatically.
 
-### Step 4: Verify Stack Health & Tools
+### Step 4: Verify Stack Health, Swarm Agents & Tools
 
 ```bash
 docker compose ps
 docker exec artex id                                       # expect uid=10001(artex)
 docker exec artex ls -lh /app/keys/jwt.key                 # persistent signing key
-docker exec artex artex-toolcheck                          # expect 43 [OK] tools, 23 skills
+docker exec artex artex-toolcheck                          # expect tools + 29 skills
 curl -sS -o /dev/null -w "UI :8787 -> HTTP %{http_code}\n" http://127.0.0.1:8787/
+
+# Full automated smoke test (health, UI, 29 skills, all 11 Swarm agents in DB, lab reachability)
+./scripts/swarm-smoke.sh
+./scripts/ops.sh doctor
 ```
 
 ### Step 5: Configure LLM Profile in Web UI (`System → LLM`)
@@ -113,9 +132,9 @@ curl -sS -o /dev/null -w "UI :8787 -> HTTP %{http_code}\n" http://127.0.0.1:8787
 ### Step 6: Configure Both HTTP MCP Servers (`System → MCP`)
 
 1. **ScopeSentry API Key:** Open **`http://127.0.0.1:8082`**, log in with the initial password from Step 3, and create an API key (`ssk_...`).
-2. **Open `http://127.0.0.1:8787/system/mcp/`:**
-   - **`browser`:** Switch from `STDIO` (`npx`) to **`HTTP`**, URL **`http://playwright-mcp:8931/mcp`**, toggle **ON**, and check **Visibility** for `Implementation`, `Auto`, `Penetration testing`, and `Vulnerability retesting`.
-   - **`ScopeSentry`:** Set **`HTTP`**, URL **`http://scope-sentry:8082/mcp`**, add header **`X-API-Key`** = `ssk_<your-key>` (stored in `mcp_servers.env` JSON), toggle **ON**, and check **Visibility** for `Planning`, `Implementation`, `Auto`, and `Penetration testing`.
+2. **Open `http://127.0.0.1:8787/system/mcp`:**
+   - **`browser`:** Switch from `STDIO` (`npx`) to **`HTTP`**, URL **`http://playwright-mcp:8931/mcp`**, toggle **ON**, and check **Visibility** for `Worker`, `Browser Worker`, `Auto`, `Pentest`, and `Retester`.
+   - **`ScopeSentry`:** Set **`HTTP`**, URL **`http://scope-sentry:8082/mcp`**, add header **`X-API-Key`** = `ssk_<your-key>` (stored in `mcp_servers.env` JSON), toggle **ON**, and check **Visibility** for `Planner`, `Worker`, `ASM/OSINT Worker`, `Auto`, and `Pentest`.
 3. Click **Refresh / Discover tools** on both cards.
 
 *(Optional: verify MCP handshakes directly from inside `artex`.)*
@@ -126,21 +145,45 @@ docker exec artex curl -sS --max-time 5 -X POST http://playwright-mcp:8931/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"artex-check","version":"1.0"}}}'
 ```
 
-### Step 7: Run Your First Authorized Assessment
+### Step 7: Run Your First Authorized Swarm Assessment
 
-Open [prompt.md](prompt.md) and copy **Template `#27` (Full-Autonomous Master Prompt)** — replace the two `{ blank }` placeholders with your **explicitly authorized** target and exclusions before starting the task.
+1. Go to **System → Agents** to verify all **11 Swarm specialist workers** are seeded (`recon_worker`, `service_worker`, `nuclei_worker`, `webapp_worker`, `secrets_worker`, `verifier_worker`, `cms_worker`, `sast_worker`, `browser_worker`, `cloud_worker`, `osint_scope_worker`). Optionally assign a dedicated LLM profile per role (defaults to the `Worker` / task LLM when unset).
+2. Create a task with your **explicitly authorized** target scope and goal (standard TLDs such as `.ph`, `.io`, and `.com` are allowed by default).
+   - For explicitly contracted **`.gov` / `.edu`** targets, open **Task Detail → Overview → Authorization & RoE**, enter Client, Authorization / Ticket Ref, Approver, Expiration Date, Engagement Profile (`Conservative` / `Standard` / `Thorough-Authorized`), and add exact host/IP/URL or bounded CIDR (`/24+` IPv4, `/64+` IPv6) allowlist entries. All overrides are audit-logged.
+3. Optional: open [prompt.md](prompt.md) and copy **Template `#27` (Full-Autonomous Master Prompt)** — replace the placeholders with your authorized target and exclusions.
+4. Monitor live progress in the **Swarm Specialists** card on **Task Detail → Overview**, and export redacted reports from **Findings → Export** (**Markdown**, **Markdown ZIP**, **CSV**, **JSON**, **SARIF 2.1.0**, or **HTML Executive Report**).
 
 ### Common Gotchas & Quick Fixes
 
 | Symptom | Cause | Fix |
 | :--- | :--- | :--- |
-| `npm ci` fails with `ECONNRESET` during Docker build | Parallel heavy downloads on slow internet | Use `./scripts/stage-tools.sh` + `docker compose build artex`, then build `playwright-mcp` separately |
+| `npm ci` fails with `ECONNRESET` during Docker build | Parallel heavy downloads on slow internet | Use `ARTEX_SKIP_NPM_CI=1 ./scripts/stage-tools.sh --with-frontend --binary-only`, then build `playwright-mcp` separately |
+| `agents_key_check` SQL error on startup | Custom agent key contains hyphen `-` | Use lowercase letters, digits, and underscores only (`^[a-z][a-z0-9_]*$`, e.g., `recon_worker`) |
 | `permission denied` writing `/app/data` or `/app/keys` | Host bind dir owned by `root` instead of `UID 10001` | Re-run the `chown -R 10001:10001 /data/artex /data/keys` command in Step 2 |
 | `System → LLM` list is empty despite `.env` key | `llm_profiles` DB table has 0 rows | Add a profile inside **System → LLM** (Step 5) |
 | `browser` MCP shows `No tools found yet` | Left on default `STDIO` (`npx`) without Node/Chromium in `artex` | Switch transport to **`HTTP`** at `http://playwright-mcp:8931/mcp` (Step 6) |
 | `ScopeSentry` MCP returns `401` | Missing or invalid `X-API-Key` header | Generate `ssk_...` in `:8082` UI and set `X-API-Key` header in `System → MCP` |
+| `artex` cannot reach `artex-lab-target` | Started without `docker-compose.lab.yml` overlay | Start with `docker compose -f docker-compose.yml -f docker-compose.lab.yml --profile lab up -d` |
+| `.gov` / `.edu` target blocked on contracted task | Missing active RoE or exact allowlist rule | Fill **Authorization & RoE** card + add exact domain/IP/URL or bounded CIDR (`/24+` IPv4) allow rule |
 | Need active ScopeSentry scan tasks | Only Web/MCP container running | Start optional worker node: `docker compose --profile scan up -d scopesentry-scan` |
-| Backup before upgrades | Protect DB + persistent JWT key | Run `./scripts/ops.sh backup` (creates verified archives under `backups/`) |
+| Backup before upgrades / clean wipe | Protect DB + persistent JWT key | Run `./scripts/ops.sh backup` (creates verified archives under `backups/`) |
+
+### Clean Rebuild vs. Full Fresh Wipe (ARTEX Stack Only)
+
+```bash
+# Always back up first (recommended)
+./scripts/ops.sh backup
+
+# Safe rebuild (keeps Postgres DB, keys, tasks & settings)
+docker compose build artex && docker compose up -d artex
+docker image prune -f
+
+# Full fresh wipe of ARTEX stack ONLY (does NOT affect unrelated containers/projects)
+docker compose --profile browser --profile scopesentry --profile scan --profile lab down -v --rmi local
+docker image prune -f
+docker run --rm -v "$PWD/data:/target" postgres:16-alpine \
+  sh -c 'rm -rf /target/artex/* /target/keys/* /target/scopesentry/* && mkdir -p /target/artex/traffic /target/artex/sessions /target/artex/transcripts /target/keys /target/scopesentry/files /target/scopesentry/images /target/scopesentry/uploads /target/scopesentry/mongodb /target/scopesentry/redis && chown -R 10001:10001 /target/artex /target/keys'
+```
 
 - **Online/CI multi-stage build (no `.docker-staging/`):** use [`source-artex/Dockerfile.from-source`](source-artex/Dockerfile.from-source)
 - **Daily operations, tuning vars & backups:** see [Docker-Run.md](Docker-Run.md)
@@ -159,17 +202,16 @@ The legacy walkthrough below documents the older prebuilt multi-container GHCR s
 
 ---
 
-## Architecture Overview
+## Unified Architecture Overview
 
 ```mermaid
 flowchart LR
-  U["Operator Browser"] -->|"http://localhost:8787"| A["artex (panel + :8788 proxy)"]
-  U -->|"http://localhost:8082"| S["scope-sentry (Web UI + /mcp)"]
-  A --> P["postgres:16-alpine"]
-  A --> R["artex-runner (sandbox)"]
-  R -.->|"per task"| W["artex-worker + artex-egress-proxy"]
-  A -->|"http://playwright-mcp:8931/mcp"| B["playwright-mcp (internal sidecar)"]
+  U["Operator Browser"] -->|"http://127.0.0.1:8787"| A["artex (Go + English UI + :8788 proxy)"]
+  U -->|"http://127.0.0.1:8082"| S["scope-sentry (Web UI + /mcp)"]
+  A --> P["postgres:16-alpine\n(assets, task_roe, dedup findings, 11 specialists)"]
+  A -->|"http://playwright-mcp:8931/mcp\n(browser profile)"| B["playwright-mcp (internal sidecar)"]
   A -->|"http://scope-sentry:8082/mcp\nX-API-Key: ssk_..."| S
+  A -.->|"docker-compose.lab.yml\n(artex-lab-internal)"| L["artex-lab-target (isolated)"]
   S --> M["scopesentry-mongodb"]
   S --> D["scopesentry-redis"]
 ```
@@ -220,7 +262,12 @@ Repository layout:
 │   ├── .env.example
 │   └── docker-compose.yml
 ├── scripts/
+│   ├── ops.sh
+│   ├── stage-tools.sh
+│   ├── swarm-smoke.sh
 │   └── validate.sh
+├── docker-compose.yml
+├── docker-compose.lab.yml
 ├── Docker-Run.md
 ├── config.example.json
 ├── README.md
@@ -466,30 +513,21 @@ cd ../artex-docker
 docker compose -f docker-compose.ghcr.yml -f docker-compose.playwright.yml down
 ```
 
-- **Updating (Unified Local Build):** This repository is maintained locally — root `update.sh` and `start.sh` were replaced by [`scripts/ops.sh`](scripts/ops.sh) (`doctor`, `backup`). *(Legacy GHCR `update.sh` commands below are historical only.)*
+- **Operations & Verification (Unified Local Build):** Root `update.sh` and `start.sh` were replaced by [`scripts/ops.sh`](scripts/ops.sh), [`scripts/stage-tools.sh`](scripts/stage-tools.sh), [`scripts/swarm-smoke.sh`](scripts/swarm-smoke.sh), and [`scripts/validate.sh`](scripts/validate.sh):
 
 ```bash
-# Run full preflight check (perms, Compose layers, skills, running health)
-./update.sh doctor
+# Run full preflight check (perms, Compose layers, 29 skills, running health)
+./scripts/ops.sh doctor
 
-# Check latest GitHub releases + diff upstream Compose templates (read-only)
-./update.sh check
+# Run static repo validation (shell syntax, 29 skills YAML, links, git hygiene, Compose)
+./scripts/validate.sh
 
-# Back up Postgres DB + artex-docker/keys/ + ScopeSentry MongoDB to ./backups/ (verified)
-./update.sh backup
+# Back up Postgres DB + data/keys/ + ScopeSentry MongoDB to ./backups/ (verified)
+./scripts/ops.sh backup
 
-# Upgrade ARTEX + runner + worker + egress-proxy + playwright-mcp to a new tag
-# (runs backup first, then pulls with --profile build-only and recreates stack)
-./update.sh artex 0.7.3
-
-# Upgrade ScopeSentry (keeps custom RAM limits & artex-net)
-./update.sh scopesentry
-
-# Diff & merge latest docker-compose.ghcr.yml / .env.example (saves .bak)
-./update.sh sync-files
+# End-to-end Swarm smoke check (UI, 29 skills, all 11 DB agents, toolcheck, lab reachability)
+./scripts/swarm-smoke.sh
 ```
-
-*(Tip: `ARTEX_UPDATE_CHECK=1` in `artex-docker/.env` shows a dismissible banner in the ARTEX Web UI whenever a newer GitHub release is published.)*
 
 ---
 

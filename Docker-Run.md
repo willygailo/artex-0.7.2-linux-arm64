@@ -15,6 +15,7 @@ cd /home/willygailo/artex-0.7.2-linux-arm64
 | **ScopeSentry Web UI** | http://127.0.0.1:8082 |
 | **Playwright MCP (internal)** | `http://playwright-mcp:8931/mcp` |
 | **ScopeSentry MCP (internal)** | `http://scope-sentry:8082/mcp` |
+| **Isolated Lab Target (`--profile lab`)** | `http://artex-lab-target/` *(internal only, no host port)* |
 
 ---
 
@@ -41,6 +42,9 @@ docker compose --profile scopesentry up -d scopesentry-mongodb scopesentry-redis
 
 # Optional ScopeSentry active scan worker
 docker compose --profile scan up -d scopesentry-scan
+
+# Optional isolated lab target (zero internet egress; overlay connects artex to artex-lab-internal)
+docker compose -f docker-compose.yml -f docker-compose.lab.yml --profile lab up -d
 ```
 
 ---
@@ -50,8 +54,8 @@ docker compose --profile scan up -d scopesentry-scan
 > Safe to run: keeps all databases, `./data/artex/`, `./data/keys/jwt.key`, and `./data/scopesentry/`. Do **not** add `-v` unless you want to delete the Postgres volume.
 
 ```bash
-# Stop everything (all 6 containers)
-docker compose --profile browser --profile scopesentry --profile scan down
+# Stop everything (all 6 containers + optional scan/lab sidecars)
+docker compose --profile browser --profile scopesentry --profile scan --profile lab down
 ```
 
 Stop only one part:
@@ -98,7 +102,7 @@ Expected: **`HTTP 200`** for both (or `302` redirect to login).
 ```bash
 docker exec artex id                       # expect uid=10001(artex)
 docker exec artex ls -lh /app/keys/jwt.key # persistent JWT signing key
-docker exec artex artex-toolcheck          # expect 43 [OK] tools, 23 skills
+docker exec artex artex-toolcheck          # 43 core tools (+ optional packs), 29 skills
 ```
 
 ### Check both MCP servers from inside `artex`
@@ -114,11 +118,16 @@ docker exec artex curl -sS --max-time 5 -X POST http://playwright-mcp:8931/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"artex-check","version":"1.0"}}}'
 ```
 
-Also open **http://127.0.0.1:8787/system/mcp/** and confirm both **`ScopeSentry`** and **`browser`** are toggled **ON** with agent **Visibility** checked.
+Also open **http://127.0.0.1:8787/system/mcp** and confirm both **`ScopeSentry`** and **`browser`** are toggled **ON** with English agent **Visibility** checked (`browser`: `Worker`, `Browser Worker`, `Auto`, `Pentest`, `Retester`; `ScopeSentry`: `Planner`, `Worker`, `ASM/OSINT Worker`, `Auto`, `Pentest`).
 
-### Quick automated health check
+### Quick automated health & Swarm smoke checks
 
 ```bash
+# Full Swarm smoke test: health, UI :8787, >=29 skills, all 11 DB Swarm agents,
+# artex-toolcheck, and optional artex-lab-target reachability
+./scripts/swarm-smoke.sh
+
+# Stack doctor check
 ./scripts/ops.sh doctor
 ```
 
@@ -140,13 +149,35 @@ Press **`Ctrl+C`** to exit log view (containers keep running).
 ## 6. Rebuild & Validate (After Code Changes)
 
 ```bash
-# Rebuild binary & image (add --with-frontend if Next.js UI changed)
-./scripts/stage-tools.sh --binary-only
+# Rebuild Go binary & embedded Next.js UI (omit --with-frontend if UI did not change)
+ARTEX_SKIP_NPM_CI=1 ./scripts/stage-tools.sh --with-frontend --binary-only
 docker compose build artex
 docker compose up -d artex
 
-# Validate scripts, 23 skills YAML, doc links, git hygiene & Compose configs
+# Optional: also install skill tools (gitleaks, trufflehog, feroxbuster, testssl.sh)
+# and DevSecOps tools (trivy, syft, semgrep) when building online
+INSTALL_SKILL_TOOLS=1 INSTALL_DEVSECOPS_TOOLS=1 docker compose build artex
+docker compose up -d artex
+
+# Validate scripts, 29 skills YAML, doc links, git hygiene & Compose configs
 ./scripts/validate.sh
+```
+
+### Clean Rebuild vs. Full Fresh Wipe (ARTEX Stack Only)
+
+```bash
+# Always back up first (recommended)
+./scripts/ops.sh backup
+
+# Clean rebuild (keeps Postgres DB, keys, tasks & settings)
+docker compose build artex && docker compose up -d artex
+docker image prune -f
+
+# Full fresh wipe of ARTEX stack ONLY (leaves unrelated containers untouched)
+docker compose --profile browser --profile scopesentry --profile scan --profile lab down -v --rmi local
+docker image prune -f
+docker run --rm -v "$PWD/data:/target" postgres:16-alpine \
+  sh -c 'rm -rf /target/artex/* /target/keys/* /target/scopesentry/* && mkdir -p /target/artex/traffic /target/artex/sessions /target/artex/transcripts /target/keys /target/scopesentry/files /target/scopesentry/images /target/scopesentry/uploads /target/scopesentry/mongodb /target/scopesentry/redis && chown -R 10001:10001 /target/artex /target/keys'
 ```
 
 ---
@@ -174,16 +205,25 @@ Keep `.env` restricted (`chmod 600 .env`). Run `docker compose up -d` after chan
 | `ARTEX_TASK_BUDGET_TURNS` | `0` | Fallback max turns for `planner` / `mainagent` (`0` = unlimited) |
 | `ARTEX_INTENT_BUDGET_TURNS` | `0` | Fallback max turns for `worker` (`0` = unlimited) |
 | `ARTEX_UNTRUSTED_BOUNDARY` | `1` | Prompt-injection boundary framing for external tool outputs |
+| `ARTEX_REDACT_SECRETS` | `1` *(code default)* | Masks API keys, tokens, JWTs, auth headers & private keys in reports/notifications *(add to `artex.environment` in `docker-compose.yml` if overriding via `.env`)* |
 | `ARTEX_FAILLOOP_REPEAT` | `3` | Identical-error threshold before loop-guard pivot hint |
 | `ARTEX_ANTIPOLL_REPEAT` | `3` | Identical-poll threshold for external/read tools (`0` disables) |
 | `ARTEX_ANTIPOLL_EXTRA_TOOLS` | *(empty)* | Extra tool names/prefixes (e.g., `foo_*`) for anti-poll |
 | `ARTEX_LLM_RESPONSE_HEADER_TIMEOUT` | `5m` | Max wait for LLM HTTP response headers |
 | `ARTEX_LLM_STREAM_IDLE_TIMEOUT` | `3m` | Max idle gap between SSE stream chunks |
-| `INSTALL_ORIGIN_IP_TOOLS` | `0` | Set `1` to add optional origin-IP repos on rebuild |
+| `INSTALL_ORIGIN_IP_TOOLS` | `1` *(Compose)* / `0` *(Dockerfile)* | Build arg for optional pinned origin-IP repos on rebuild |
 | `INCLUDE_BBOT` | `0` | Set `1` to install optional `bbot` venv on rebuild |
+| `INSTALL_SKILL_TOOLS` | `0` | Set `1` to install `gitleaks`, `trufflehog`, `feroxbuster`, and `testssl.sh` *(standalone Dockerfile also accepts optional `GITLEAKS_SHA256`, `TRUFFLEHOG_SHA256`, `FEROXBUSTER_SHA256`)* |
+| `INSTALL_DEVSECOPS_TOOLS` | `0` | Set `1` to install `trivy`, `syft`, and `semgrep` for `supply-chain-sbom` |
+
+### Swarm, RoE & Reporting Quick Notes
+
+- **11 Swarm Specialist Workers** (`System → Agents`, underscore keys required by `agents_key_check`): `recon_worker`, `service_worker`, `nuclei_worker`, `webapp_worker`, `secrets_worker`, `verifier_worker`, `cms_worker`, `sast_worker`, `browser_worker`, `cloud_worker`, `osint_scope_worker` (optional per-agent LLM profile; defaults to `Worker` / task LLM).
+- **Task-Scoped Authorization & RoE** (`Task Detail → Overview → Authorization & RoE`): Global `.gov`/`.edu` blocklist stays ON by default; explicitly contracted targets use Engagement Profiles (`conservative` | `standard` | `thorough`) plus exact host/IP/URL or bounded CIDR (`/24+` IPv4, `/64+` IPv6) allowlist entries with audit logging.
+- **Finding Deduplication & Exports** (`Findings → Export`): Duplicate findings merge per `(task_id, fingerprint)` with `seen_count` tracking and export as **Markdown**, **Markdown ZIP**, **CSV**, **JSON**, **SARIF 2.1.0**, or **HTML Executive Report** (`ARTEX — Developer: Willy Gailo`).
 
 ---
 
 > **First-time setup?** See [W-Instalition.md](W-Instalition.md).  
-> **Assessment prompt (`#27` all-in-one):** See [prompt.md](prompt.md).  
+> **Assessment prompts (`#27` master + `#28`–`#33` new skills):** See [prompt.md](prompt.md).  
 > *(Legacy prebuilt `v0.7.2` GHCR files remain archived in `artex-docker/` and `scopesentry-docker/` — not used by the unified stack above.)*
