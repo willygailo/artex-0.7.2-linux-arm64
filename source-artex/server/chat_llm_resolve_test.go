@@ -44,8 +44,8 @@ func TestChatUnavailableReasonDistinguishesStates(t *testing.T) {
 	})
 
 	// Profile exists but is not activated.
-	if reason := s.chatUnavailableReason(); !strings.Contains(reason, "没有已激活") {
-		t.Fatalf("inactive reason=%q, want 没有已激活", reason)
+	if reason := s.chatUnavailableReason(); !strings.Contains(reason, "No active LLM profile") {
+		t.Fatalf("inactive reason=%q, want \"No active LLM profile\"", reason)
 	}
 
 	// Once activated, the reason no longer claims a missing/inactive config.
