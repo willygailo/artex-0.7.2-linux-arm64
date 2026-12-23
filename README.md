@@ -4,11 +4,11 @@
 
 # ARTEX Unified (`0.3.15-unified`)
 
-**Autonomous penetration testing that keeps its receipts.**
+**Autonomous authorized security assessment that keeps its receipts.**
 
-Self-hosted multi-agent offensive security. A planner decomposes goals into waves,
-17 specialist Swarm workers run real tools, and every finding stays bound to the
-assets, HTTP traffic, and proof hashes that justify it.
+Self-hosted multi-agent authorized security assessment and hardening. A planner
+decomposes goals into waves, 17 specialist Swarm workers run real tools, and every
+finding stays bound to the assets, HTTP traffic, and proof hashes that justify it.
 
 [![Release](https://img.shields.io/github/v/release/willygailo/artex-0.7.2-linux-arm64?label=release&color=6b34db)](https://github.com/willygailo/artex-0.7.2-linux-arm64/releases)
 [![License](https://img.shields.io/github/license/BaaRai/ARTEX?color=6b34db)](https://github.com/BaaRai/ARTEX/blob/main/LICENSE)
@@ -27,16 +27,17 @@ ARTEX Unified is a self-contained Docker distribution built from [`source-artex/
 (Go `1.26.3` backend with embedded Next.js `^16.2.9` UI) + PostgreSQL `16-alpine`, running as
 non-root `UID 10001` with persistent `./data/keys/jwt.key` and zero `ghcr.io/baarai/*` dependency.
 
-- **It explores, it doesn't chat.** Goal decomposition, wave-gated intent dispatch, worker
-  execution, and write-back form a closed loop driven by dual graphs.
+- **It explores, it doesn't chat.** Goal decomposition, Brain-grounded hypothesis
+  prioritization, wave-gated intent dispatch, worker execution, and write-back form
+  a closed loop driven by dual graphs.
 - **Two graphs, one audit trail.** The shared asset graph tracks *what exists*; the per-task
   exploration graph tracks *what was tried, what it produced, and why*.
 - **Findings with receipts.** A recording MITM proxy (`:8788`), proof quality grading
   (`strong`/`moderate`/`weak`), deterministic SHA-256 proof hashes, and a 10-domain hardening
   scorecard tie every report back to concrete evidence.
-- **Autonomy with brakes.** Human-in-the-loop approvals, scope and task-scoped RoE gates, turn
-  budgets, noise pacing, prompt-injection framing (`ARTEX_UNTRUSTED_BOUNDARY=1`), and automatic
-  secret redaction (`ARTEX_REDACT_SECRETS=1`).
+- **Autonomy with brakes.** Smart Target Drop preflight, human-in-the-loop approvals, scope
+  and task-scoped RoE gates, turn budgets, noise pacing, prompt-injection framing
+  (`ARTEX_UNTRUSTED_BOUNDARY=1`), and automatic secret redaction (`ARTEX_REDACT_SECRETS=1`).
 - **Self-hosted and model-agnostic.** Bring your own Anthropic, OpenAI, OpenAI-compatible gateway,
   or local Ollama endpoint.
 
@@ -51,7 +52,8 @@ Use the dedicated single-purpose guides at the repo root:
 | [**W-Instalition.md**](W-Instalition.md) | One-shot install (`.env`, data dirs, build, 6 containers, MCP DB config, ScopeSentry login, checks) + 3-step browser setup |
 | [**Docker-Run.md**](Docker-Run.md) | 3 copy-paste commands: **Auto Run All**, **Check All Healthy**, and **Stop All** |
 | [**full-clean.md**](full-clean.md) | 1 copy-paste command to wipe and reset the ARTEX Docker stack only (leaves other projects and `.env` untouched) |
-| [**Prompt.md**](Prompt.md) | One-shot Wave 0–6 autonomous Swarm assessment prompt (replace `{'URL/IP/DOMAIN'}` with an authorized target) |
+| [**Prompt.md**](Prompt.md) | One-shot Wave 0–6 (incl. Wave 4.5 CVE Intel) autonomous Swarm assessment prompt (replace `{'URL/IP/DOMAIN'}` with an authorized target) |
+| [**docs/security-hardening.md**](docs/security-hardening.md) | Linux + Docker Compose security hardening baseline and operations runbook |
 | [**MAINTAINER.md**](MAINTAINER.md) | Maintainer notes and contact info |
 
 ### Services & addresses (`docker-compose.yml`)
@@ -86,21 +88,32 @@ All host ports bind to `127.0.0.1` by default (`ARTEX_BIND_ADDR`).
   - `INSTALL_SKILL_TOOLS=1`: `gitleaks` `8.24.2`, `trufflehog` `3.88.14`, `feroxbuster` `2.11.0`, `testssl.sh` `3.2.5` (optional `GITLEAKS_SHA256`, `TRUFFLEHOG_SHA256`, `FEROXBUSTER_SHA256`, `TESTSSL_SHA256`)
   - `INSTALL_DEVSECOPS_TOOLS=1`: `trivy` `0.77.0`, `syft` `1.20.0`, `semgrep` (optional `TRIVY_SHA256`, `SYFT_SHA256`)
   - `INSTALL_CLOUD_IAC_TOOLS=1`: `checkov`, `osv-scanner` `1.9.2`, `grpcurl` `1.9.2`, `websocat` `1.14.0` (optional `OSV_SCANNER_SHA256`, `GRPCURL_SHA256`, `WEBSOCAT_SHA256`)
+  - `INSTALL_CVE_TOOLS=1` *(default `0`)*: `grype` `0.90.0`, `pip-audit` (optional `GRYPE_SHA256`)
   - `INSTALL_ORIGIN_IP_TOOLS=1` *(default `0`)*: `zano-cfleak`, `cloudrip`, `cloakquest3r`, `origin-ip-bypass`
   - `INCLUDE_BBOT=1` *(default `0`)*: `bbot`
-  - `REQUIRE_TOOL_SHA256=1` *(default `0`)*: fail closed if any enabled optional tool download lacks a SHA-256 pin
-- **Assets**: `nuclei-templates`, `sqlmap`, [`wordlists/`](wordlists/) (**5,123** priority-ordered curated entries / 47.5 KB across `common.txt`, `api.txt`, `subdomains.txt`, `params.txt`, exposed via `WORDLISTS_DIR` & `FFUF_WORDLISTS_DIR`, plus `fetch-seclists.sh` with `--verify-local`, `--only`, `--refresh`, and `--clean-cache`), and [`Memory-Research-Autumn/AI-memory.md`](Memory-Research-Autumn/AI-memory.md) (read-only reference index mounted at `/opt/knowledge/AI-memory.md:ro`).
+  - `REQUIRE_TOOL_SHA256=1` *(default `1` in `docker-compose.yml` & `.env.example`; `0` in standalone `Dockerfile`)*: fail closed if any enabled optional tool download lacks a SHA-256 pin
+- **Assets**: `nuclei-templates`, `sqlmap`, [`wordlists/`](wordlists/) (**5,123** priority-ordered curated entries / ~47.5 KB across `common.txt`, `api.txt`, `subdomains.txt`, `params.txt`, plus `tech-cpe-map.json` with **44** mappings and `cve-references.json` with **6** primary feeds, exposed via `WORDLISTS_DIR` & `FFUF_WORDLISTS_DIR`, plus `fetch-seclists.sh` with `--verify-local`, `--only`, `--refresh`, and `--clean-cache`), **10** declarative hardening YAML policy packs in [`policies/hardening/`](policies/hardening/) (baked into `/app/policies/hardening` and mounted read-only via `ARTEX_POLICIES_DIR`), and [`Memory-Research-Autumn/AI-memory.md`](Memory-Research-Autumn/AI-memory.md) (read-only reference index mounted at `/opt/knowledge/AI-memory.md:ro`).
 
 ### 42 skills ([`skills/`](skills/))
 
-`api-recon`, `api-security`, `auth-oauth-sso-audit`, `bbot-recon`, `cicd-pipeline-audit`,
-`cloud-storage-exposure`, `cms-framework-audit`, `codeaudit`, `cors-csp-audit`, `dns-audit`,
-`edr-bypass-re`, `executive-reporting`, `finding-evidence`, `ghidra`, `graphql-jwt-audit`,
-`gsc-sast`, `iac-cloud-posture`, `kubernetes-container-audit`, `mobile-api-audit`,
-`network-service-recon`, `nuclei-scan`, `origin-ip-reveal`, `patch-diff`, `playwright-cli`,
-`purple-team-validation`, `rea`, `red-team-planner`, `scopesentry`, `secrets-hygiene`,
-`supply-chain-sbom`, `third-party-code-review`, `waf-cdn-hygiene`, `web-app-testing`,
-`web-content-discovery`, `websocket-grpc-audit`, `web-tls-headers`.
+`api-recon`, `api-security`, `asset-inventory-classification`, `auth-oauth-sso-audit`,
+`bbot-recon`, `cicd-pipeline-audit`, `cloud-storage-exposure`, `cms-framework-audit`,
+`codeaudit`, `cors-csp-audit`, `cve-intelligence`, `cvss-epss-scoring`, `dns-audit`,
+`ecosystem-cve-audit`, `edr-bypass-re`, `executive-reporting`, `finding-evidence`,
+`ghidra`, `graphql-jwt-audit`, `gsc-sast`, `iac-cloud-posture`,
+`kubernetes-container-audit`, `mobile-api-audit`, `network-service-recon`, `nuclei-scan`,
+`origin-ip-reveal`, `patch-diff`, `playwright-cli`, `purple-team-validation`, `rea`,
+`red-team-planner`, `remediation-tracking`, `scopesentry`, `secrets-hygiene`,
+`supply-chain-sbom`, `third-party-code-review`, `vulnerability-correlation`,
+`waf-cdn-hygiene`, `web-app-testing`, `web-content-discovery`, `websocket-grpc-audit`,
+`web-tls-headers`.
+
+### 10 hardening policy packs ([`policies/hardening/`](policies/hardening/))
+
+`api-graphql-realtime.yaml`, `auth-session-sso.yaml`, `cloud-edge-waf.yaml`,
+`cve-kev-hygiene.yaml`, `dns-email.yaml`, `endpoint-network-firmware.yaml`,
+`http-cors-csp.yaml`, `secrets-hygiene.yaml`, `supply-chain-iac-k8s.yaml`,
+`tls-transport.yaml`.
 
 ---
 
@@ -116,28 +129,38 @@ All host ports bind to `127.0.0.1` by default (`ARTEX_BIND_ADDR`).
 - **Smart Target Drop & Preflight Gate** (`POST /api/tasks/preflight`, `source-artex/server/preflight.go`):
   normalizes URL/IP/CIDR/domain inputs, checks built-in intercept/RoE rules, recommends matching
   playbooks/Swarm roles, and requires explicit operator confirmation before launch.
-- **Defensive Brain KB, Structured Brainstorming & 10-Domain Hardening** (`source-artex/brain/`,
-  `source-artex/hardening/`, `source-artex/eval/`, `policies/hardening/`):
-  full-text KB search, deterministic Autumn asset/advisory correlation, ranked `planning_hypotheses`
-  across 5 layers (`dns`, `firewall`, `db`, `process`, `files`), human-gated `knowledge_proposals`,
-  task-scoped hardening drift (`?task_id=`), and read-only 5-layer Surface & Exposure Map
-  (`GET /api/tasks/{id}/surface`).
+- **Defensive Brain KB, Structured Brainstorming, Eval Loop & 10-Domain Hardening**
+  (`source-artex/brain/`, `source-artex/hardening/`, `source-artex/eval/`, `source-artex/surface/`,
+  `policies/hardening/`):
+  - **Brain KB & Proposals:** `GET /api/brain/kb/search`, `POST /api/brain/kb`, `POST /api/brain/correlate`, `GET/POST /api/brain/proposals`, `PATCH /api/brain/proposals/{id}`.
+  - **Task Hypotheses & Weakspot Board:** `GET/POST /api/tasks/{id}/hypotheses`, `PATCH /api/tasks/{id}/hypotheses/{hid}` (also wired directly into the Planner via `brain_kb_search`, `brain_correlate`, `list_hardening_gaps`, `record_hypotheses`, `list_hypotheses`, and `propose_kb_improvement`).
+  - **Hardening Policies & Task-Scoped Drift:** `GET /api/hardening/policies`, `GET /api/hardening/scorecard`, `POST /api/hardening/snapshots`, `GET /api/hardening/drift` (optional `?task_id=`).
+  - **Human-Gated Eval Loop:** `GET/POST /api/eval/feedback`, `GET/POST /api/eval/runs`, `POST /api/eval/calibrate`.
+  - **5-Layer Read-Only Surface & Exposure Map:** `GET /api/tasks/{id}/surface`, `POST /api/tasks/{id}/surface/rebuild` (`dns`, `firewall`, `db` → *Access, Encryption & Backup Posture*, `process`, `files`).
+- **CVE Intelligence, SBOM & Remediation Tracking** (`source-artex/server/cve_api.go`, `source-artex/server/sbom_api.go`):
+  `GET /api/cve/search`, `POST /api/cve/sync`, `GET /api/cve/sync/status`, `POST /api/cve/import`,
+  `POST /api/cve/correlate/{taskID}`, `GET /api/cve/{id}`, `POST /api/findings/{id}/cve-enrich`,
+  `GET/PUT /api/findings/{id}/remediation`, `GET /api/dashboard/vuln-posture`,
+  `GET /api/sbom`, `POST /api/sbom/upload`, and `GET /api/sbom/diff`.
 - **7 methodology playbooks** (`GET /api/playbooks`, `source-artex/server/playbooks.go`):
   `web_wstg`, `api_top10`, `external_asm`, `cloud_iac_k8s`, `whitebox_supply_chain`,
   `full_enterprise_swarm`, `cve_vuln_intel_lifecycle`.
-- **`ingest_scan_output` (11 formats)** (`source-artex/ingest/ingest.go`):
+- **`ingest_scan_output` (19 formats)** (`source-artex/ingest/ingest.go`):
   `nuclei-jsonl`, `ffuf-json`, `httpx-jsonl`, `nmap-xml`, `subfinder-jsonl`, `dnsx-jsonl`,
-  `trivy-json`, `syft-cyclonedx`, `gitleaks-json`, `semgrep-json`, `sarif`.
+  `trivy-json`, `syft-cyclonedx`, `spdx-json`, `osv-scanner-json`, `grype-json`,
+  `npm-audit-json`, `pip-audit-json`, `composer-audit-json`, `govulncheck-json`,
+  `checkov-json`, `gitleaks-json`, `semgrep-json`, `sarif`.
 - **Task-scoped Authorization & RoE** (`GET /api/tasks/{id}/roe`, `PUT /api/tasks/{id}/roe`,
   `source-artex/server/roe_api.go`): manages client/auth-ref/profile and explicit allowlist entries
-  with audit logging.
+  with audit logging (also supported inline on `POST /api/tasks` from the Smart Target Drop drawer).
 - **Proof quality, hardening scorecard & report snapshots** (`source-artex/db/proof_quality.go`,
   `source-artex/report/hardening.go`, `source-artex/server/task_reports_api.go`,
   `source-artex/server/finding_traffic_export.go`):
   - Grades each finding's proof as `strong`, `moderate`, or `weak` and computes a deterministic
     SHA-256 proof digest (`ComputeProofHash`).
   - Computes a 10-domain `0–100` hardening baseline scorecard (`BuildHardeningScorecard`).
-  - Task report APIs: `GET /api/tasks/{id}/reports`, `POST /api/tasks/{id}/reports/generate`, and
+  - Task report APIs: `GET /api/tasks/{id}/reports`, `POST /api/tasks/{id}/reports/generate`
+    (`live`, `paused`, `stopped`, `final`, `cve_final`), and
     `GET /api/tasks/{id}/reports/{rid}/download` supporting `html`, `md`/`markdown`, `sarif`
     (SARIF 2.1.0), `json`, `csv`, and `md-zip` (with `PROOF_MANIFEST.txt`).
   - Findings export endpoint: `GET /api/exploration/findings/export`.
@@ -253,10 +276,21 @@ Copy [`.env.example`](.env.example) to `.env` (`chmod 600 .env`) and run
 | :--- | :--- | :--- |
 | `COMPOSE_PROFILES` | *(blank in `.env.example`)* | Comma-separated profiles (`browser,scopesentry`, optional `scan`, `lab`) |
 | `ARTEX_VERSION` | `0.3.15-unified` | Image tag for `artex-unified` |
+| `ARTEX_DOCKERFILE` | `source-artex/Dockerfile` | Switch to `source-artex/Dockerfile.from-source` for clean online/CI multi-stage builds |
 | `ARTEX_BIND_ADDR` | `127.0.0.1` | Host bind address for ports `8787` and `8082` |
+| `ARTEX_MEM_LIMIT` / `POSTGRES_MEM_LIMIT` | `2048m` / `1024m` | Container memory caps for `artex` and `postgres` |
 | `TIMEZONE` | `Asia/Manila` | Timezone for ScopeSentry services |
+| `PLAYWRIGHT_MCP_TAG` / `PLAYWRIGHT_MCP_SPEC` | `pinned` / `@playwright/mcp` | Local Playwright MCP image tag and npm package specifier |
+| `SCOPESENTRY_IMAGE` / `SCOPESENTRY_SCAN_IMAGE` | `autumn27/scopesentry:latest` / `autumn27/scopesentry-scan:latest` | Override with pinned version tags or `@sha256` digests in production |
+| `LAB_TARGET_IMAGE` | `nginx:1.27-alpine` | Image used by the optional isolated `lab` profile |
 | `POSTGRES_USER` / `POSTGRES_DB` / `POSTGRES_PASSWORD` | `artex` / `artex` / *(required)* | Bundled PostgreSQL credentials |
-| `ARTEX_PG_DSN` or `ARTEX_PG_HOST`/`PORT`/`USER`/`PASSWORD`/`DBNAME`/`SSLMODE` | *(set by Compose)* | External or custom PostgreSQL connection (`ARTEX_PG_DSN` overrides parts) |
+| `ARTEX_PG_DSN` or `ARTEX_PG_HOST`/`PORT`/`USER`/`PASSWORD`/`DBNAME`/`SSLMODE` | *(set by Compose; `SSLMODE=disable`)* | External or custom PostgreSQL connection (keep `disable` only on `internal: true` `artex-db-net`) |
+| `ARTEX_STRICT_SECURITY` / `ARTEX_DISABLE_SELFUPDATE` | `1` / `1` | Strict runtime security posture and disables in-container self-update |
+| `ARTEX_CORS_ORIGINS` | *(empty)* | Explicit CORS origin allowlist (empty = same-origin only) |
+| `ARTEX_MIN_PASSWORD_LEN` / `ARTEX_JWT_TTL_HOURS` / `ARTEX_LOGIN_MAX_ATTEMPTS` | `12` / `24` / `5` | Auth hardening controls for operator accounts and JWT lifetime |
+| `ARTEX_AUDIT_LOG_PATH` | `/app/data/audit.jsonl` | Structured security audit log path |
+| `ARTEX_CVE_INTEL_ONLINE` / `ARTEX_CVE_CACHE_TTL_HOURS` | `1` / `24` | Enables live NVD/CVE.org/KEV/OSV/GHSA/EPSS feeds and cache TTL |
+| `NVD_API_KEY` / `GITHUB_TOKEN` | *(empty)* | Optional API tokens raising NVD and GHSA rate limits |
 | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | *(empty)* | Fallback env API keys (configure UI profiles in **System → LLM**) |
 | `ARTEX_LLM_PROVIDER` / `ARTEX_LLM_MODEL` / `ARTEX_LLM_BASE_URL` / `ARTEX_LLM_PROXY` | *(empty)* | Optional LLM provider, model, endpoint, and proxy overrides (`ARTEX_LLM_STREAM=0` disables streaming) |
 | `ARTEX_LLM_RESPONSE_HEADER_TIMEOUT` | `5m` | Max wait for LLM HTTP response headers |
@@ -286,9 +320,9 @@ All root helper scripts live in `scripts/` (root `update.sh`, `start.sh`, `insta
 | :--- | :--- |
 | [`./scripts/ops.sh`](scripts/ops.sh) `doctor` | Checks `.env`/`data/keys` perms, skills count, Compose configs (incl. `lab`), containers, `artex` UID/`jwt.key`, MCP rows, UI HTTP codes (`:8787`, `:8082`), and runs `validate.sh` |
 | [`./scripts/ops.sh`](scripts/ops.sh) `backup` | Saves verified backups of `artex-postgres`, `./data/keys/`, `./data/artex/` (`--no-artex-data` skips), and running `scopesentry-mongodb` into `./backups/` (`--keep N` rotates) |
-| [`./scripts/swarm-smoke.sh`](scripts/swarm-smoke.sh) | Verifies all active stack containers are healthy, `artex` `uid=10001` + `jwt.key`, UIs (`:8787`, `:8082`), internal MCPs, `≥ 36` skills, all 15 seeded Swarm agents, `artex-toolcheck`, and optional `artex-lab-target` |
+| [`./scripts/swarm-smoke.sh`](scripts/swarm-smoke.sh) | Verifies all active stack containers are healthy, `artex` `uid=10001` + `jwt.key`, `/readyz` + UIs (`:8787`, `:8082`), internal MCPs, `≥ 42` skills, `≥ 10` hardening policy packs, all 17 seeded Swarm agents, `artex-toolcheck`, and optional `artex-lab-target` |
 | [`./scripts/stage-tools.sh`](scripts/stage-tools.sh) | Compiles `source-artex/` and stages Linux binaries, `nuclei-templates`, and `sqlmap` into `.docker-staging/` (`--with-frontend`, `--binary-only`) |
-| [`./scripts/validate.sh`](scripts/validate.sh) | Validates shell syntax (incl. `swarm-smoke.sh`), all 36 `SKILL.md` frontmatters, wordlist hygiene, root doc links (incl. `Prompt.md`, `full-clean.md`, `wordlists/README.md`), git hygiene, and unified + `lab` + legacy Compose files |
+| [`./scripts/validate.sh`](scripts/validate.sh) | Validates shell syntax, all 42 `SKILL.md` frontmatters, all 10 `policies/hardening/*.yaml` packs, wordlist hygiene & CVE/CPE JSON dictionaries, root doc links, git hygiene, all Compose files (incl. `lab` and `gvisor`), `go vet ./...`, and optional `hadolint`/`trivy config` |
 
 ### Rebuild after code changes
 
@@ -308,6 +342,9 @@ docker compose -f docker-compose.yml -f docker-compose.lab.yml --profile lab up 
 
 # Active ScopeSentry scan worker node
 docker compose --profile scan up -d scopesentry-scan
+
+# Stronger syscall sandboxing via gVisor (requires runsc in Docker daemon.json)
+docker compose -f docker-compose.yml -f docker-compose.gvisor.yml up -d
 ```
 
 ### Legacy prebuilt GHCR stack (archived reference)
@@ -326,28 +363,29 @@ are separate from the unified root stack, which runs directly inside `artex-unif
 ```mermaid
 flowchart TB
   subgraph FE["Frontend Next.js ^16.2.9 (go:embed)"]
-    UI["Dashboard · Tasks · Assets · Coverage · Traffic · Reports · Settings"]
+    UI["Dashboard · Tasks · Surface Map · Assets · Brain KB · Eval Loop · Hardening · CVE Intel · SBOM · Traffic · Reports"]
   end
   subgraph SRV["server (Go 1.26.3 net/http)"]
-    API["REST /api/*  JWT auth  SSE"]
-    ENG["Swarm engine (waves 0–6)"]
-    MGR["Manager  task / engine / store lifecycle"]
+    API["REST /api/* · preflight · JWT auth · SSE"]
+    ENG["Swarm engine (waves 0–6, wave gates)"]
+    MGR["Manager · task / engine / store lifecycle"]
   end
   subgraph AG["agent"]
     GO["goals · playbooks"]
-    PL["planner"]
-    WK["15 Swarm specialist workers"]
-    MA["mainagent  human-in-the-loop"]
+    PL["planner · Brain/Hardening loop"]
+    WK["17 Swarm specialist workers"]
+    MA["mainagent · human-in-the-loop"]
   end
   subgraph DB["PostgreSQL 16"]
-    AGRAPH["Asset graph  assets / companies / task_roe"]
-    EGRAPH["Exploration graph  nodes / anchors / reports"]
+    AGRAPH["Asset graph · assets / companies / task_roe"]
+    EGRAPH["Exploration graph · nodes / hypotheses / surface_links / reports"]
+    BGRAPH["Brain KB · eval_runs / hardening_snapshots / cve_intel / sbom"]
   end
   subgraph SUB["Supporting subsystems"]
     PROXY["Recording MITM proxy (:8788)"]
     GUARD["guard / redact / intercept"]
-    ING["ingest_scan_output (11 formats)"]
-    EXT["MCP (browser, ScopeSentry) · 36 skills · report"]
+    ING["ingest_scan_output (19 formats)"]
+    EXT["MCP (browser, ScopeSentry) · 42 skills · 10 policies · report"]
   end
 
   UI -->|HTTP| API
@@ -375,12 +413,12 @@ flowchart TB
 Please report vulnerabilities privately through upstream GitHub Security Advisories; see
 [SECURITY.md](https://github.com/BaaRai/ARTEX/blob/main/SECURITY.md).
 
-- **Runtime hardening:** `artex` runs as non-root `UID/GID 10001` with `no-new-privileges:true`;
-  `playwright-mcp` also sets `no-new-privileges:true`.
-- **Loopback by default:** ports `8787`, `8788`, and `8082` bind to `127.0.0.1` unless `ARTEX_BIND_ADDR` is changed.
+- **Runtime hardening:** `artex` runs as non-root `UID/GID 10001` (`playwright-mcp` as `10002:10002`) with `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, `pids_limit`, bounded `tmpfs` mounts, and `seccomp=./deploy/seccomp/artex-default.json` on `artex` (optional gVisor `runsc` overlay via [`docker-compose.gvisor.yml`](docker-compose.gvisor.yml)).
+- **Network segmentation & digest pinning:** `postgres` runs on `internal: true` `artex-db-net`; ScopeSentry MongoDB/Redis run on `internal: true` `scopesentry-data-net`; all three data-store images are `@sha256` digest-pinned in `docker-compose.yml`.
+- **Loopback & strict app defaults:** ports `8787`, `8788`, and `8082` bind to `127.0.0.1` unless `ARTEX_BIND_ADDR` is changed; `ARTEX_STRICT_SECURITY=1`, `ARTEX_DISABLE_SELFUPDATE=1`, `REQUIRE_TOOL_SHA256=1` (Compose), and `ARTEX_AUDIT_LOG_PATH=/app/data/audit.jsonl` default on.
 - **Persistent keys & `.env` hygiene:** keep `.env` at `chmod 600` and `./data/keys/` at `chmod 700`.
 - **Prompt-injection & secret guards:** `ARTEX_UNTRUSTED_BOUNDARY=1` frames tool output as untrusted data; `ARTEX_REDACT_SECRETS=1` masks credentials in reports and notifications.
-- **Isolated lab overlay:** `artex-lab-internal` in [`docker-compose.lab.yml`](docker-compose.lab.yml) / [`docker-compose.yml`](docker-compose.yml) sets `internal: true` (zero internet egress).
+- **Isolated lab overlay:** `artex-lab-internal` in [`docker-compose.lab.yml`](docker-compose.lab.yml) / [`docker-compose.yml`](docker-compose.yml) sets `internal: true` (zero internet egress). See [`docs/security-hardening.md`](docs/security-hardening.md) for the full runbook.
 
 ---
 
