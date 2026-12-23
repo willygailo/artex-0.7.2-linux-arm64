@@ -50,10 +50,6 @@ jobs:
 
   go-pg-integration-tests:
     runs-on: ubuntu-latest
-    # Advisory until pre-existing upstream English-translation test assertions
-    # (chat_llm_resolve_test, notify_api_test, intercept_detail_test, etc.) and
-    # TestEvidenceBindingLifecycle (store_test.go:102) are updated.
-    continue-on-error: true
     services:
       postgres:
         image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
@@ -80,7 +76,7 @@ jobs:
           go-version-file: source-artex/go.mod
           cache-dependency-path: source-artex/go.sum
 
-      - name: Run PostgreSQL integration tests (advisory backlog)
+      - name: Run PostgreSQL integration tests
         working-directory: source-artex
         run: go test -race ./evidence/... ./server/...
 
