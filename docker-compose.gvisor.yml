@@ -1,0 +1,10 @@
+# Optional gVisor (runsc) runtime overlay for stronger syscall sandboxing without VMs.
+# Requires runsc installed and registered in /etc/docker/daemon.json.
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.gvisor.yml up -d
+
+services:
+  artex:
+    runtime: runsc
+  playwright-mcp:
+    runtime: runsc

@@ -22,7 +22,7 @@ RUN set -eux; \
 USER 10002:10002
 EXPOSE 8931
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD curl -sS --max-time 3 -o /dev/null http://127.0.0.1:8931/mcp || exit 1
+  CMD ["curl", "-sS", "--max-time", "3", "-o", "/dev/null", "http://127.0.0.1:8931/mcp"]
 ENTRYPOINT ["playwright-mcp"]
 CMD [ \
   "--headless", \

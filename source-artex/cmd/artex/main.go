@@ -13,11 +13,13 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/selfupdate"
 	"github.com/Autumn-27/artex/server"
 )
@@ -68,14 +70,32 @@ func run() int {
 	// page can show a live log stream. Do this first, to catch startup logs too.
 	server.StartLogCapture()
 
-	// Self-update bootstrap: swap in a staged binary, or count a post-swap boot
-	// attempt and roll back if the new build keeps dying. Must run before we open
-	// the stores or bind a port — this may end with "exit and let the start script
-	// relaunch me", and there is no point paying for either first.
-	action, upState := selfupdate.Bootstrap()
-	server.SetBootUpdateState(upState)
-	if action == selfupdate.Restart {
-		return selfupdate.ExitRestart
+	// Self-update bootstrap is skipped inside immutable containers when
+	// ARTEX_DISABLE_SELFUPDATE=1 (images upgrade via OCI rebuilds/digests instead).
+	disableSelfUpdate := isTruthyEnv("ARTEX_DISABLE_SELFUPDATE")
+	if disableSelfUpdate {
+		log.Printf("[selfupdate] disabled via ARTEX_DISABLE_SELFUPDATE")
+	} else {
+		action, upState := selfupdate.Bootstrap()
+		server.SetBootUpdateState(upState)
+		if action == selfupdate.Restart {
+			return selfupdate.ExitRestart
+		}
+	}
+
+	if auditPath := strings.TrimSpace(os.Getenv("ARTEX_AUDIT_LOG_PATH")); auditPath != "" {
+		if err := os.MkdirAll(filepath.Dir(auditPath), 0o750); err != nil {
+			log.Printf("[guard] warning: cannot create audit log dir for %s: %v", auditPath, err)
+		} else if af, err := os.OpenFile(auditPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err != nil {
+			log.Printf("[guard] warning: cannot open audit log %s: %v", auditPath, err)
+		} else {
+			defer func() {
+				guard.SetDefaultAuditSink(nil)
+				_ = af.Close()
+			}()
+			guard.SetDefaultAuditSink(af)
+			log.Printf("[guard] durable JSONL audit sink enabled: %s", auditPath)
+		}
 	}
 
 	// surface which config file the binary reads (absolute, so `go run`'s relative
@@ -104,8 +124,10 @@ func run() int {
 	// Surviving this long means a freshly swapped-in build actually works, so drop
 	// the upgrade marker and stop counting attempts. Until it fires, every boot
 	// increments the count and a build that keeps dying gets rolled back.
-	settle := time.AfterFunc(selfupdate.SettleDelay, selfupdate.Settle)
-	defer settle.Stop()
+	if !disableSelfUpdate {
+		settle := time.AfterFunc(selfupdate.SettleDelay, selfupdate.Settle)
+		defer settle.Stop()
+	}
 
 	skillDir := config.SkillDir()
 	if abs, err := filepath.Abs(skillDir); err == nil {
@@ -117,6 +139,8 @@ func run() int {
 		Addr:              *addr,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20, // 1 MiB
 	}
 
 	go func() {
@@ -138,10 +162,19 @@ func run() int {
 	}
 
 	log.Println("shutting down...")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdownCtx)
 	return code
+}
+
+func isTruthyEnv(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
 }
 
 // shutdownContext deliberately does not derive from signalCtx. If it did, the

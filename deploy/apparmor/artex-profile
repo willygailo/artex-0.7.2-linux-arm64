@@ -1,0 +1,59 @@
+#include <tunables/global>
+
+# Least-privilege AppArmor profile for the non-root ARTEX container (UID 10001).
+# Load on Linux host with: sudo apparmor_parser -r -W deploy/apparmor/artex-profile
+profile artex-container flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+  #include <abstractions/nameservice>
+  #include <abstractions/openssl>
+
+  # Deny dangerous capabilities even if misconfigured in Compose.
+  deny capability sys_admin,
+  deny capability sys_module,
+  deny capability sys_ptrace,
+  deny capability sys_rawio,
+  deny capability mac_admin,
+  deny capability mac_override,
+  deny capability net_admin,
+
+  # Allow TCP/UDP networking for API, PostgreSQL, and allowlisted feeds.
+  network inet stream,
+  network inet dgram,
+  network inet6 stream,
+  network inet6 dgram,
+  network unix stream,
+  network unix dgram,
+
+  # Executable and immutable read-only application assets.
+  /app/start.sh rix,
+  /app/artex rix,
+  /app/skills/** r,
+  /opt/wordlists/** r,
+  /opt/knowledge/** r,
+  /usr/** rix,
+  /bin/** rix,
+  /lib/** rix,
+  /etc/** r,
+
+  # Writable runtime volumes & tmpfs.
+  /app/data/ rw,
+  /app/data/** rwkl,
+  /app/keys/ rw,
+  /app/keys/** rw,
+  /tmp/ rw,
+  /tmp/** rwkl,
+  /home/artex/ rw,
+  /home/artex/** rwkl,
+
+  # Deny writes to application binaries and sensitive host kernel interfaces.
+  deny /app/artex w,
+  deny /app/start.sh w,
+  deny /proc/sys/** w,
+  deny /proc/kcore r,
+  deny /sys/** w,
+  deny /dev/mem rw,
+  deny /dev/kmem rw,
+  deny mount,
+  deny umount,
+  deny ptrace,
+}

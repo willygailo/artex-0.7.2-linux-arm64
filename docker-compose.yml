@@ -116,6 +116,7 @@ services:
         GRYPE_SHA256: ${GRYPE_SHA256:-}
     security_opt:
       - "no-new-privileges:true"
+      - "seccomp=./deploy/seccomp/artex-default.json"
     cap_drop:
       - ALL
     depends_on:
@@ -129,6 +130,11 @@ services:
       ARTEX_PG_DBNAME: ${POSTGRES_DB:-artex}
       ARTEX_PG_SSLMODE: ${ARTEX_PG_SSLMODE:-disable}
       ARTEX_STRICT_SECURITY: ${ARTEX_STRICT_SECURITY:-1}
+      ARTEX_DISABLE_SELFUPDATE: ${ARTEX_DISABLE_SELFUPDATE:-1}
+      ARTEX_CORS_ORIGINS: ${ARTEX_CORS_ORIGINS:-}
+      ARTEX_MIN_PASSWORD_LEN: ${ARTEX_MIN_PASSWORD_LEN:-12}
+      ARTEX_JWT_TTL_HOURS: ${ARTEX_JWT_TTL_HOURS:-24}
+      ARTEX_LOGIN_MAX_ATTEMPTS: ${ARTEX_LOGIN_MAX_ATTEMPTS:-5}
       ARTEX_AUDIT_LOG_PATH: ${ARTEX_AUDIT_LOG_PATH:-/app/data/audit.jsonl}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -162,7 +168,7 @@ services:
       - ./wordlists:/opt/wordlists:ro
       - ./Memory-Research-Autumn/AI-memory.md:/opt/knowledge/AI-memory.md:ro
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS --max-time 3 http://127.0.0.1:8787/ >/dev/null || exit 1"]
+      test: ["CMD-SHELL", "curl -fsS --max-time 3 http://127.0.0.1:8787/readyz >/dev/null || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 5

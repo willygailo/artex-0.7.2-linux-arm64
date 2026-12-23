@@ -14,7 +14,7 @@ warn() { printf '\033[1;33m[WARN]\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31m[FAIL]\033[0m %s\n' "$*" >&2; errors=$((errors + 1)); }
 
 echo "=== 1. Shell script syntax (bash -n / sh -n) ==="
-for s in scripts/ops.sh scripts/setup-env.sh scripts/install.sh scripts/swarm-smoke.sh wordlists/fetch-seclists.sh scripts/validate.sh scripts/stage-tools.sh scripts/fix-permissions.sh scripts/backup.sh; do
+for s in scripts/ops.sh scripts/setup-env.sh scripts/install.sh scripts/swarm-smoke.sh wordlists/fetch-seclists.sh scripts/validate.sh scripts/stage-tools.sh scripts/fix-permissions.sh scripts/backup.sh scripts/load-apparmor.sh; do
   if bash -n "$s"; then
     pass "bash -n $s"
   else
@@ -158,6 +158,9 @@ if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; 
       ARTEX_DOCKERFILE=source-artex/Dockerfile.from-source docker compose -f docker-compose.yml --profile browser --profile scopesentry --profile scan config --quiet
       if [[ -f docker-compose.lab.yml ]]; then
         docker compose -f docker-compose.yml -f docker-compose.lab.yml --profile browser --profile scopesentry --profile scan --profile lab config --quiet
+      fi
+      if [[ -f docker-compose.gvisor.yml ]]; then
+        docker compose -f docker-compose.yml -f docker-compose.gvisor.yml --profile browser config --quiet
       fi
     ); then
       pass "Unified root docker-compose.yml valid (all profiles)"

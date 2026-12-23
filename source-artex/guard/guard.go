@@ -47,6 +47,19 @@ func (g *Guard) SetAuditSink(w io.Writer) {
 	g.mu.Unlock()
 }
 
+var (
+	defaultAuditSinkMu sync.Mutex
+	defaultAuditSink   io.Writer
+)
+
+// SetDefaultAuditSink configures a process-wide fallback JSONL audit writer for
+// every Guard that does not have its own per-instance sink attached.
+func SetDefaultAuditSink(w io.Writer) {
+	defaultAuditSinkMu.Lock()
+	defaultAuditSink = w
+	defaultAuditSinkMu.Unlock()
+}
+
 // New creates a Guard without user-configured intercept rules (used for pentest
 // tasks where the Interceptor is not yet available).
 func New() *Guard { return newGuard(nil) }
@@ -201,18 +214,30 @@ func (g *Guard) record(tool, action, reason, cmd string) {
 		Command: RedactSecrets(cmd),
 	}
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	g.audit = append(g.audit, entry)
 	if len(g.audit) > 2000 {
 		g.audit = g.audit[len(g.audit)-2000:]
 	}
-	if g.auditSink != nil {
-		if b, err := json.Marshal(entry); err == nil {
-			b = append(b, '\n')
-			if _, werr := g.auditSink.Write(b); werr != nil {
-				log.Printf("[guard] audit sink write failed: %v", werr)
+	sink := g.auditSink
+	var encoded []byte
+	if b, err := json.Marshal(entry); err == nil {
+		encoded = append(b, '\n')
+	}
+	if sink != nil && encoded != nil {
+		if _, werr := sink.Write(encoded); werr != nil {
+			log.Printf("[guard] audit sink write failed: %v", werr)
+		}
+	}
+	g.mu.Unlock()
+
+	if sink == nil && encoded != nil {
+		defaultAuditSinkMu.Lock()
+		if defaultAuditSink != nil {
+			if _, werr := defaultAuditSink.Write(encoded); werr != nil {
+				log.Printf("[guard] default audit sink write failed: %v", werr)
 			}
 		}
+		defaultAuditSinkMu.Unlock()
 	}
 }
 

@@ -2,13 +2,17 @@ package server
 
 import (
 	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"log"
 	"math/big"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -19,15 +23,43 @@ import (
 const (
 	jwtKeyFilename = "jwt.key"
 	authPassKey    = "auth.password_hash"
-	jwtTTL         = 7 * 24 * time.Hour
+	defaultJWTTTL  = 24 * time.Hour
 	keyChars       = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
-	// 下限与 setup 页的前端校验一致——校验只放在前端等于没放，直接打 API 就能
-	// 绕过。上限是 bcrypt 的硬限制：超过 72 字节 GenerateFromPassword 会返回
-	// ErrPasswordTooLong，提前挡掉好过让用户收到一句含义不明的「密码加密失败」。
+	// Default floor remains 8 for backward compatibility; override higher via ARTEX_MIN_PASSWORD_LEN.
 	minPasswordRunes = 8
 	maxPasswordBytes = 72
+
+	defaultLoginMaxAttempts = 5
+	loginAttemptWindow      = 5 * time.Minute
 )
+
+func configuredMinPasswordRunes() int {
+	if raw := strings.TrimSpace(os.Getenv("ARTEX_MIN_PASSWORD_LEN")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= minPasswordRunes && n <= maxPasswordBytes {
+			return n
+		}
+	}
+	return minPasswordRunes
+}
+
+func configuredJWTTTL() time.Duration {
+	if raw := strings.TrimSpace(os.Getenv("ARTEX_JWT_TTL_HOURS")); raw != "" {
+		if h, err := strconv.Atoi(raw); err == nil && h >= 1 && h <= 720 {
+			return time.Duration(h) * time.Hour
+		}
+	}
+	return defaultJWTTTL
+}
+
+func configuredLoginMaxAttempts() int {
+	if raw := strings.TrimSpace(os.Getenv("ARTEX_LOGIN_MAX_ATTEMPTS")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 1 && n <= 100 {
+			return n
+		}
+	}
+	return defaultLoginMaxAttempts
+}
 
 // errDataSourceUnavailable 是密码相关读操作失败时统一的回复。这些 handler 绝不能
 // 把"读不到"当成"没有设置"：authInit 曾因此在数据库报错时放行，让未认证请求覆盖
@@ -36,13 +68,99 @@ const errDataSourceUnavailable = "Data source temporarily unavailable. Please tr
 
 // validatePassword 返回空串表示通过，否则返回可直接展示给用户的中文原因。
 func validatePassword(pw string) string {
-	if utf8.RuneCountInString(pw) < minPasswordRunes {
-		return fmt.Sprintf("Password must be at least %d characters long.", minPasswordRunes)
+	minLen := configuredMinPasswordRunes()
+	if utf8.RuneCountInString(pw) < minLen {
+		return fmt.Sprintf("Password must be at least %d characters long.", minLen)
 	}
 	if len(pw) > maxPasswordBytes {
 		return fmt.Sprintf("Password must not exceed %d bytes.", maxPasswordBytes)
 	}
 	return ""
+}
+
+type loginRateLimiter struct {
+	mu       sync.Mutex
+	attempts map[string][]time.Time
+}
+
+var defaultLoginLimiter = &loginRateLimiter{attempts: map[string][]time.Time{}}
+
+func (l *loginRateLimiter) allow(key string, now time.Time, maxAttempts int, window time.Duration) (bool, time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	cutoff := now.Add(-window)
+	kept := l.attempts[key][:0]
+	for _, ts := range l.attempts[key] {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	if len(kept) == 0 {
+		delete(l.attempts, key)
+	} else {
+		l.attempts[key] = kept
+	}
+	if len(kept) >= maxAttempts {
+		retry := kept[0].Add(window).Sub(now)
+		if retry < time.Second {
+			retry = time.Second
+		}
+		return false, retry
+	}
+	return true, 0
+}
+
+func (l *loginRateLimiter) recordFailure(key string, now time.Time) {
+	l.mu.Lock()
+	l.attempts[key] = append(l.attempts[key], now)
+	l.mu.Unlock()
+}
+
+func (l *loginRateLimiter) reset(key string) {
+	l.mu.Lock()
+	delete(l.attempts, key)
+	l.mu.Unlock()
+}
+
+func clientIP(r *http.Request) string {
+	if host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr)); err == nil && host != "" {
+		return host
+	}
+	return strings.TrimSpace(r.RemoteAddr)
+}
+
+var (
+	revokedMu     sync.Mutex
+	revokedTokens = map[string]time.Time{}
+)
+
+func revokeToken(jti string, exp time.Time) {
+	if jti == "" {
+		return
+	}
+	now := time.Now()
+	revokedMu.Lock()
+	for k, v := range revokedTokens {
+		if v.Before(now) {
+			delete(revokedTokens, k)
+		}
+	}
+	revokedTokens[jti] = exp
+	revokedMu.Unlock()
+}
+
+func isTokenRevoked(jti string) bool {
+	if jti == "" {
+		return false
+	}
+	revokedMu.Lock()
+	exp, found := revokedTokens[jti]
+	if found && exp.Before(time.Now()) {
+		delete(revokedTokens, jti)
+		found = false
+	}
+	revokedMu.Unlock()
+	return found
 }
 
 // loadOrCreateJWTKey reads the 32-byte signing key from keyDir/jwt.key. keyDir is
@@ -83,28 +201,52 @@ func loadOrCreateJWTKey(keyDir, dataDir string) ([]byte, error) {
 	return buf, nil
 }
 
-// signJWT issues a 7-day HS256 token for user ARTEX.
+// signJWT issues an HS256 token with a unique jti and configurable TTL (default 24h).
 func signJWT(key []byte) (string, error) {
+	jtiBytes := make([]byte, 16)
+	if _, err := rand.Read(jtiBytes); err != nil {
+		return "", fmt.Errorf("generate jti: %w", err)
+	}
+	now := time.Now()
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{
+		ID:        hex.EncodeToString(jtiBytes),
 		Subject:   "ARTEX",
-		ExpiresAt: jwt.NewNumericDate(time.Now().Add(jwtTTL)),
-		IssuedAt:  jwt.NewNumericDate(time.Now()),
+		ExpiresAt: jwt.NewNumericDate(now.Add(configuredJWTTTL())),
+		IssuedAt:  jwt.NewNumericDate(now),
 	}).SignedString(key)
 }
 
-// verifyJWT returns true when tokenStr is a valid, non-expired HS256 token.
-func verifyJWT(tokenStr string, key []byte) bool {
-	t, err := jwt.Parse(tokenStr, func(t *jwt.Token) (any, error) {
+func parseJWTClaims(tokenStr string, key []byte) (*jwt.RegisteredClaims, bool) {
+	claims := &jwt.RegisteredClaims{}
+	t, err := jwt.ParseWithClaims(tokenStr, claims, func(t *jwt.Token) (any, error) {
 		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, fmt.Errorf("unexpected signing method")
 		}
 		return key, nil
 	})
-	return err == nil && t.Valid
+	if err != nil || !t.Valid {
+		return nil, false
+	}
+	if isTokenRevoked(claims.ID) {
+		return nil, false
+	}
+	return claims, true
 }
 
-// extractToken reads the JWT from Authorization: Bearer header,
-// artex_token cookie, or ?token= query param (for SSE connections).
+// verifyJWT returns true when tokenStr is a valid, non-expired, non-revoked HS256 token.
+func verifyJWT(tokenStr string, key []byte) bool {
+	_, ok := parseJWTClaims(tokenStr, key)
+	return ok
+}
+
+// isSSEPath reports whether p is one of the EventSource streaming routes that
+// require ?token= query authentication because browsers cannot send Bearer headers.
+func isSSEPath(p string) bool {
+	return strings.HasSuffix(p, "/stream") ||
+		(strings.HasPrefix(p, "/api/side-questions/") && strings.HasSuffix(p, "/events"))
+}
+
+// extractToken reads the JWT from Authorization: Bearer header or artex_token cookie.
 func extractToken(r *http.Request) string {
 	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
 		return strings.TrimPrefix(h, "Bearer ")
@@ -112,7 +254,19 @@ func extractToken(r *http.Request) string {
 	if c, err := r.Cookie("artex_token"); err == nil && c.Value != "" {
 		return c.Value
 	}
-	return r.URL.Query().Get("token")
+	return ""
+}
+
+// extractTokenForRequest allows ?token= strictly on SSE streaming routes so bearer
+// tokens are never accepted in URL query strings on regular REST endpoints.
+func extractTokenForRequest(r *http.Request) string {
+	if tok := extractToken(r); tok != "" {
+		return tok
+	}
+	if isSSEPath(r.URL.Path) {
+		return r.URL.Query().Get("token")
+	}
+	return ""
 }
 
 // requireAuth wraps h with JWT validation.
@@ -124,7 +278,7 @@ func (s *Server) requireAuth(h http.Handler) http.Handler {
 			h.ServeHTTP(w, r)
 			return
 		}
-		tok := extractToken(r)
+		tok := extractTokenForRequest(r)
 		if tok == "" {
 			writeErr(w, 401, "Unauthorized")
 			return
@@ -135,6 +289,19 @@ func (s *Server) requireAuth(h http.Handler) http.Handler {
 		}
 		h.ServeHTTP(w, r)
 	})
+}
+
+// POST /api/auth/logout — revokes the caller's JWT jti until expiry.
+func (s *Server) authLogout(w http.ResponseWriter, r *http.Request) {
+	tok := extractToken(r)
+	if claims, ok := parseJWTClaims(tok, s.jwtKey); ok {
+		exp := time.Now().Add(configuredJWTTTL())
+		if claims.ExpiresAt != nil {
+			exp = claims.ExpiresAt.Time
+		}
+		revokeToken(claims.ID, exp)
+	}
+	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
 // GET /api/auth/status — reports whether the admin password has been initialised.
@@ -260,6 +427,13 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/auth/login — validates username/password and returns a JWT.
 func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r)
+	now := time.Now()
+	if allowed, retry := defaultLoginLimiter.allow(ip, now, configuredLoginMaxAttempts(), loginAttemptWindow); !allowed {
+		w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())+1))
+		writeErr(w, 429, "Too many failed login attempts. Please try again later.")
+		return
+	}
 	pg := s.pg(w)
 	if pg == nil {
 		return
@@ -273,6 +447,7 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Username != "ARTEX" {
+		defaultLoginLimiter.recordFailure(ip, now)
 		writeErr(w, 401, "Invalid username or password")
 		return
 	}
@@ -286,9 +461,11 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password)); err != nil {
+		defaultLoginLimiter.recordFailure(ip, now)
 		writeErr(w, 401, "Invalid username or password")
 		return
 	}
+	defaultLoginLimiter.reset(ip)
 	tok, err := signJWT(s.jwtKey)
 	if err != nil {
 		writeErr(w, 500, "Failed to generate token")

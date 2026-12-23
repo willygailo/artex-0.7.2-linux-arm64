@@ -9,6 +9,7 @@
 #   source-artex/Dockerfile.from-source
 
 FROM python:3.12-slim-bookworm
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ARG ARTEX_VERSION=0.3.15-unified
 LABEL org.opencontainers.image.title="ARTEX Unified" \
       org.opencontainers.image.version="${ARTEX_VERSION}" \
@@ -258,6 +259,7 @@ RUN chmod +x /app/artex /app/start.sh && chmod -R a+rX /app/skills /opt/wordlist
 
 ENV HOME=/home/artex \
     ARTEX_JWT_KEY_DIR=/app/keys \
+    ARTEX_DISABLE_SELFUPDATE=1 \
     WORDLISTS_DIR=/opt/wordlists \
     FFUF_WORDLISTS_DIR=/opt/wordlists
 
@@ -265,6 +267,6 @@ USER 10001:10001
 VOLUME ["/app/data", "/app/keys"]
 EXPOSE 8787 8788
 HEALTHCHECK --interval=30s --timeout=5s --start-period=25s --retries=3 \
-  CMD curl -fsS --max-time 3 http://127.0.0.1:8787/ >/dev/null || exit 1
+  CMD ["curl", "-fsS", "--max-time", "3", "http://127.0.0.1:8787/readyz"]
 ENTRYPOINT ["/app/start.sh"]
 CMD ["-addr", ":8787", "-proxy", ":8788"]
