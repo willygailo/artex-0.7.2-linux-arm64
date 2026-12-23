@@ -696,6 +696,9 @@ func (s *Server) chatAgentRef() *agent.ChatAgent {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	s.registerSideRoutes(mux)
+	s.registerDefensiveBrainRoutes(mux)
+	s.registerEvalRoutes(mux)
+	s.registerHardeningRoutes(mux)
 
 	// Auth routes — exempt from JWT check (handled in requireAuth)
 	mux.HandleFunc("GET /api/auth/status", s.authStatus)
@@ -719,6 +722,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/tasks", s.listTasks)
 	mux.HandleFunc("POST /api/tasks", s.createTask)
+	mux.HandleFunc("POST /api/tasks/preflight", s.taskPreflight)
 	mux.HandleFunc("GET /api/task-categories", s.pgListTaskCategories)
 	mux.HandleFunc("POST /api/task-categories", s.pgCreateTaskCategory)
 	mux.HandleFunc("PATCH /api/task-categories/{id}", s.pgRenameTaskCategory)
@@ -760,6 +764,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/tasks/{id}/reports/{rid}/download", s.taskReportDownload)
 	mux.HandleFunc("GET /api/tasks/{id}/roe", s.taskRoEGet)
 	mux.HandleFunc("PUT /api/tasks/{id}/roe", s.taskRoEUpdate)
+	mux.HandleFunc("GET /api/tasks/{id}/surface", s.taskSurfaceGet)
+	mux.HandleFunc("POST /api/tasks/{id}/surface/rebuild", s.taskSurfaceRebuild)
 
 	// CVE Intelligence, SBOM, Autumn Risk, Remediation & Vuln Posture Dashboard
 	mux.HandleFunc("GET /api/cve/search", s.cveSearch)
@@ -1547,6 +1553,20 @@ type createTaskReq struct {
 	CoverageEnabled      *bool    `json:"coverage_enabled,omitempty"`  // 资产覆盖度功能;省略/null=默认开(true)。false=关闭覆盖度计算/展示/自动累积范围+隐藏 add_task_scope/list_untested_assets。company 关联不受影响。
 	// InterceptRules 任务级资产拦截/允许规则(创建时录入,存 task_intercept_rules,不进全局表)。
 	InterceptRules []taskInterceptRuleReq `json:"intercept_rules,omitempty"`
+	// Optional preflight intake metadata (never bypasses RoE/intercept rules).
+	PlaybookKey    string       `json:"playbook_key,omitempty"`
+	TargetInput    string       `json:"target_input,omitempty"`
+	ConfirmedScope bool         `json:"confirmed_scope,omitempty"`
+	RoE            *inlineRoEReq `json:"roe,omitempty"`
+}
+
+type inlineRoEReq struct {
+	Client    string `json:"client"`
+	AuthRef   string `json:"auth_ref"`
+	Approver  string `json:"approver"`
+	Profile   string `json:"profile"`
+	Notes     string `json:"notes"`
+	ExpiresAt string `json:"expires_at"`
 }
 
 func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
@@ -1598,6 +1618,55 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "Invalid task-level intercept rule: "+err.Error())
 		return
 	}
+	var parsedRoE *db.TaskRoE
+	if req.RoE != nil {
+		prof, ok := db.ValidRoEProfile(req.RoE.Profile)
+		if !ok {
+			writeErr(w, 400, "roe.profile must be conservative, standard, or thorough")
+			return
+		}
+		var exp *time.Time
+		if raw := strings.TrimSpace(req.RoE.ExpiresAt); raw != "" {
+			parsed, pErr := time.Parse(time.RFC3339, raw)
+			if pErr != nil {
+				parsed, pErr = time.Parse("2006-01-02", raw)
+				if pErr != nil {
+					writeErr(w, 400, "roe.expires_at must be RFC3339 or YYYY-MM-DD")
+					return
+				}
+				parsed = parsed.Add(23*time.Hour + 59*time.Minute + 59*time.Second)
+			}
+			if !parsed.After(time.Now()) {
+				writeErr(w, 400, "roe.expires_at must be in the future")
+				return
+			}
+			exp = &parsed
+		}
+		if strings.TrimSpace(req.RoE.AuthRef) != "" && exp == nil {
+			writeErr(w, 400, "roe.expires_at is required when roe.auth_ref is set")
+			return
+		}
+		parsedRoE = &db.TaskRoE{
+			Client:    strings.TrimSpace(req.RoE.Client),
+			AuthRef:   strings.TrimSpace(req.RoE.AuthRef),
+			Approver:  strings.TrimSpace(req.RoE.Approver),
+			Profile:   prof,
+			Notes:     strings.TrimSpace(req.RoE.Notes),
+			ExpiresAt: exp,
+		}
+	}
+	if strings.TrimSpace(req.TargetInput) != "" && s.m != nil && s.m.assets != nil {
+		rules, _ := s.m.assets.ListAssetInterceptRules()
+		pf := evaluatePreflight(req.TargetInput, req.PlaybookKey, rules)
+		if pf.HasInvalidTargets {
+			writeErr(w, 400, "target_input contains invalid target(s); run preflight and fix before creating the task")
+			return
+		}
+		if pf.HasBlockedTargets && (!req.ConfirmedScope || parsedRoE == nil || !parsedRoE.IsActive(time.Now())) {
+			writeErr(w, 400, "target_input matches a restricted scope rule; explicit operator confirmation and active RoE (auth_ref + future expires_at) are required")
+			return
+		}
+	}
 	t, err := s.m.CreateTaskWithOptions(req.Description, req.Goal, db.TaskCreateOptions{
 		Name: strings.TrimSpace(req.Name), CategoryID: req.CategoryID,
 		SourceTaskIDs: sourceIDs, CompanyIDs: req.CompanyIDs, LLMProfileIDs: req.LLMProfileIDs,
@@ -1616,6 +1685,14 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		}
 		writeErr(w, 500, err.Error())
 		return
+	}
+	if parsedRoE != nil && s.m != nil && s.m.assets != nil {
+		if tid, perr := strconv.ParseInt(t.ID, 10, 64); perr == nil && tid > 0 {
+			parsedRoE.TaskID = tid
+			if _, rerr := s.m.assets.UpsertTaskRoE(*parsedRoE); rerr != nil {
+				log.Printf("[task] failed to persist initial RoE for task #%s: %v", t.ID, rerr)
+			}
+		}
 	}
 	log.Printf("[task] Created task #%s «%s» Goal: %s", t.ID, req.Description, req.Goal)
 	// 共享的建后流程(seed + 种子意图 + 后台目标分解 + engine.Run),与 spawn_task 复用同一段。

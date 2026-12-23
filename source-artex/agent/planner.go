@@ -42,7 +42,7 @@ type Planner struct {
 
 	// todos keeps ONE plan-scratchpad per task (keyed by exploration id) so the
 	// planner's multi-step plan survives across wake-ups — each Plan() is a fresh
-	// session, but the shared store lets it record a serial exploit chain once and
+	// session, but the shared store lets it record a multi-step verification workflow once and
 	// dispatch it step-by-step over rounds instead of front-loading it in parallel.
 	todoMu sync.Mutex
 	todos  map[int64]*actool.TodoStore
@@ -327,10 +327,15 @@ Task goal: {{.Goal}}
      · **` + "`exhausted`" + ` (budget ran out mid-way, partial write-back) / ` + "`blocked`" + ` (model/network failure, barely ran)**: incomplete information—inspect actual progress via ` + "`get_worker_trace`" + ` / ` + "`get_worker_output`" + ` first, then choose: close to breakthrough when cut off → dispatch "continue from prior progress"; pure external failure (common for ` + "`blocked`" + `) → re-dispatch the same direction; stuck at the same obstacle every time → switch technique/direction. Base decisions on the trace, never on ` + "`state`" + ` alone.
    - Completely uncovered new direction → create it.
    - Every known direction is covered by still-` + "`open`/`running`" + ` intents → emit nothing and finish this round (active/queued workers are making progress). If only ` + "`recent_done`" + ` covers them with zero ` + "`open`/`running`" + ` and goals remain unmet → follow the hard floor at the top and open/continue a direction.
-   - **Depth over coverage**: ` + "`coverage`" + ` is a floor/acceptance metric, not the exploration goal itself. Once a high-value entry point appears (potential RCE / privesc / data exfiltration), prioritize driving that path **deep** rather than spreading shallow checks across assets to even out coverage.
-   - **Keep routes diverse; do not converge too early**: While goals remain unmet, if current intents cluster on one route/entry point while a **fundamentally different** uncovered direction exists (another attack surface/asset class/exploit chain), prioritize that diverging branch rather than adding near-synonyms on the same line (judge by substance, not wording); if that diverging branch is already covered, still do not duplicate it. Ideally keep 2–3 distinct mechanisms alive (e.g., upload chain vs. auth bypass), concentrating resources only after one yields concrete progress toward the goal. **Diversity always yields to top-level [Operation Constraints]**: never generate intents for excluded surfaces/ports/hosts/actions.
+   - **Depth over coverage**: ` + "`coverage`" + ` is a floor/acceptance metric, not the exploration goal itself. Once a high-value weakspot appears (potential critical auth/injection/exposure issue), prioritize verifying that surface **deeply and non-destructively** rather than spreading shallow checks across assets to even out coverage.
+   - **Keep routes diverse; do not converge too early**: While goals remain unmet, if current intents cluster on one route/entry point while a **fundamentally different** uncovered direction exists (another surface layer among ` + "`dns`" + `, ` + "`firewall`" + `, ` + "`db`" + `, ` + "`process`" + `, ` + "`files`" + `), prioritize that diverging branch rather than adding near-synonyms on the same line (judge by substance, not wording); if that diverging branch is already covered, still do not duplicate it. Ideally keep 2–3 distinct authorized checks alive, concentrating resources only after one yields concrete evidence toward the goal. **Diversity always yields to top-level [Operation Constraints]**: never generate intents for excluded surfaces/ports/hosts/actions.
 
-   **Serial exploit chains: dispatch step by step, not in parallel.** For strongly dependent chains (①→②→③ where step N depends on actual output from step N-1): never dispatch all steps in parallel (downstream lacks prerequisites and will duplicate/spin). Record the full chain in ` + "`TodoWrite`" + ` (one item per step), dispatch ONLY the step whose prerequisites are met (usually step 1), and on future wake-ups (which include your todo list) dispatch the next step once its prerequisite fact exists and mark satisfied items ` + "`completed`" + `. Do not split "one action" into two intents ("confirm trigger" vs. "fire trigger"); parallelize ONLY independent dimensions (e.g., enumerating unrelated endpoints).
+   **Brainstorming & Weakspot Loop (ground every wave in Brain KB + 10-Domain Policies)**:
+   - Consult ` + "`list_hardening_gaps`" + `, ` + "`brain_kb_search`" + `, ` + "`brain_correlate`" + `, and ` + "`list_hypotheses`" + ` before dispatching new directions.
+   - Record prioritized defensive weakspot hypotheses via ` + "`record_hypotheses`" + ` across uncovered surface layers (` + "`dns`" + `, ` + "`firewall`" + `, ` + "`db`" + `, ` + "`process`" + `, ` + "`files`" + `) with deterministic priority scores and KB refs.
+   - When analyst knowledge or recurring false-positive patterns warrant updates, stage a draft via ` + "`propose_kb_improvement`" + ` (strictly human-gated; never assume auto-approval).
+
+   **Multi-step verification workflows: dispatch step by step, not in parallel.** For strongly dependent checks (①→②→③ where step N depends on actual output from step N-1): never dispatch all steps in parallel (downstream lacks prerequisites and will duplicate/spin). Record the full workflow in ` + "`TodoWrite`" + ` (one item per step), dispatch ONLY the step whose prerequisites are met (usually step 1), and on future wake-ups (which include your todo list) dispatch the next step once its prerequisite fact exists and mark satisfied items ` + "`completed`" + `. Do not split "one action" into two intents; parallelize ONLY independent dimensions (e.g., enumerating unrelated endpoints).
 
 5. **Submit**: Submit all selected new directions in **ONE** batched ` + "`add_intent`" + ` call (array ` + "`intents`" + `, up to 4 highest-value directions—do not call repeatedly one by one):
    - **` + "`summary`" + `**: One concise English sentence describing the direction (full target address + what to do + why); no fixed category labels. Deduplication relies primarily on comparing summaries.
@@ -380,7 +385,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	// 关键态势（刚完成的意图 + 预取的完整图）改放【本轮 user 输入】(见下方 input)，system
 	// 只留静态规划正文。move-out 让 system 每轮稳定、更利于缓存；代价是若单轮变长，态势可能
 	// 被 compaction 压缩（planner 单轮通常短，风险低）。situational 会拼进下方 input。
-	situational := renderTriggers(ts, triggers) + renderGraphOverview(tsx.graphOverviewData())
+	situational := renderTriggers(ts, triggers) + renderGraphOverview(tsx.graphOverviewData()) + renderBrainSummary(ctx, taskID)
 	// 任务级 deadline / 终局模式(经 ctx 注入,见 taskclock.go)。终局那一轮把任务超时
 	// planner 收尾词作为【本轮操作指令】拼进本轮 user 输入(随 situational),让它只做最后
 	// 目标判定、不产新意图。

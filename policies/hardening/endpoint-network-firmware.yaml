@@ -1,0 +1,10 @@
+domain: "Endpoint, Network & Firmware Posture"
+slug: "endpoint-network-firmware"
+version: "1.0"
+controls:
+  - id: END-001
+    title: "Isolate management planes and track vendor security bulletins"
+    severity: high
+    keywords: ["firmware", "router", "firewall", "vpn", "switch", "snmp", "android", "windows", "mssql", "postgres", "mysql", "redis", "mongodb"]
+    frameworks: ["CIS-Net-4.1", "NIST-CSF-PR.AC-5"]
+    remediation: "Place database and management interfaces on internal-only networks, enforce authentication and least privilege, and monitor vendor PSIRT/advisory feeds."

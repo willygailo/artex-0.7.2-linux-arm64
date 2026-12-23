@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end ARTEX Swarm & stack smoke test.
 # Checks: all expected containers healthy, artex UID 10001 + jwt.key, UIs (:8787/:8082),
-# internal MCP reachability, skills count, artex-toolcheck, all 15 Swarm specialists
+# internal MCP reachability, skills + hardening policies count, artex-toolcheck, all 17 Swarm specialists
 # seeded in PostgreSQL (matching agents_key_check), and optional lab target reachability.
 set -euo pipefail
 
@@ -69,7 +69,12 @@ else
   fail "/app/keys/jwt.key missing or empty inside artex"
 fi
 
-# 3. HTTP UI checks
+# 3. HTTP UI & readiness checks
+if curl -fsS --max-time 5 http://127.0.0.1:8787/readyz >/dev/null 2>&1; then
+  pass "ARTEX /readyz healthy on http://127.0.0.1:8787/readyz"
+else
+  fail "ARTEX /readyz unhealthy on http://127.0.0.1:8787/readyz"
+fi
 if curl -fsS --max-time 5 http://127.0.0.1:8787/ >/dev/null 2>&1; then
   pass "ARTEX UI reachable on http://127.0.0.1:8787/"
 else
@@ -102,12 +107,18 @@ if container_running "scope-sentry"; then
   fi
 fi
 
-# 5. Skills check
+# 5. Skills & hardening policy packs check
 skill_count="$(docker exec artex sh -c 'find /app/skills -mindepth 2 -maxdepth 2 -name SKILL.md | wc -l' | tr -d ' ')"
 if [[ "$skill_count" -ge 42 ]]; then
   pass "skills loaded in container: $skill_count"
 else
   warn "expected >=42 skills in container, found $skill_count"
+fi
+policy_count="$(docker exec artex sh -c 'find /app/policies/hardening -maxdepth 1 -name "*.yaml" | wc -l' | tr -d ' ')"
+if [[ "$policy_count" -ge 10 ]]; then
+  pass "hardening policy packs loaded in container: $policy_count"
+else
+  warn "expected >=10 hardening policy packs in container, found $policy_count"
 fi
 
 # 6. Swarm specialist roles seeded in PostgreSQL

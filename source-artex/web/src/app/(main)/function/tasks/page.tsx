@@ -46,6 +46,7 @@ import { toast } from "sonner";
 
 import { AssetInterceptRulesEditor } from "@/components/asset-intercept-rules-editor";
 import { PlaybookSelector } from "@/components/playbook-selector";
+import { TargetIntakeCard, type TargetIntakeState } from "@/components/target-intake-card";
 import { StatusBadge } from "@/components/status-badge";
 import { TablePagination } from "@/components/table-pagination";
 import { TaskLLMProfileChain } from "@/components/task-llm-profile-chain";
@@ -3135,6 +3136,12 @@ function CreateTaskSheet({
   const [seedFirstIntent, setSeedFirstIntent] = React.useState(false); // 创建时下发种子意图,worker 免等首轮 planner 直接开跑;默认关闭,走标准先规划再执行
   const [coverageEnabled, setCoverageEnabled] = React.useState(true); // 资产覆盖度功能;默认开。关闭=不计算/展示覆盖度、不累积范围、隐藏范围类工具(company 关联不受影响)
   const [interceptRules, setInterceptRules] = React.useState<AssetInterceptRuleInput[]>([]); // 任务级资产拦截规则(仅本任务生效,不进全局表)
+  const [intake, setIntake] = React.useState<TargetIntakeState>({
+    targetInput: "",
+    confirmedScope: false,
+    playbookKey: "",
+    preflight: null,
+  });
   // 方式1 文件上传:建任务前把文件暂存到 drafts/<draftId>/uploads/,拿回绝对路径追加进描述。
   const [uploading, setUploading] = React.useState(false);
   const [uploadCount, setUploadCount] = React.useState(0);
@@ -3185,6 +3192,14 @@ function CreateTaskSheet({
       toast.error(`At most ${MAX_SOURCE_TASKS} linked source tasks allowed`);
       return;
     }
+    if (intake.preflight?.has_invalid_targets) {
+      toast.error("Fix invalid target entries in Smart Target Drop before creating the task");
+      return;
+    }
+    if (intake.preflight?.requires_roe_confirmation && (!intake.confirmedScope || !intake.roe?.auth_ref || !intake.roe?.expires_at)) {
+      toast.error("Restricted target requires active RoE (auth ref + future expiry) and explicit scope confirmation");
+      return;
+    }
     setCreating(true);
     try {
       const timeoutSec = Math.max(0, Math.floor(Number(timeoutMin) || 0)) * 60;
@@ -3204,6 +3219,10 @@ function CreateTaskSheet({
         interceptRules: interceptRules
           .map((r) => ({ ...r, pattern: r.pattern.trim() }))
           .filter((r) => r.pattern !== ""),
+        playbookKey: intake.playbookKey || undefined,
+        targetInput: intake.targetInput || undefined,
+        confirmedScope: intake.preflight ? intake.confirmedScope : undefined,
+        roe: intake.roe,
       });
       toast.success("Task created");
       setName("");
@@ -3253,6 +3272,22 @@ function CreateTaskSheet({
 
         <div className="flex-1 overflow-y-auto p-6">
           <div className="grid gap-5">
+            <TargetIntakeCard
+              onChange={setIntake}
+              onApplyPreflight={(pf, rawTarget) => {
+                if (!name.trim()) setName(`Assessment: ${pf.targets[0]?.normalized ?? rawTarget}`);
+                if (!description.trim()) {
+                  setDescription(
+                    `Authorized target(s): ${pf.suggested_scope.join(", ")}\nRecommended Playbook: ${pf.recommended_playbook}\nRecommended Swarm: ${pf.recommended_roles.join(", ")}`,
+                  );
+                }
+                if (!goal.trim()) {
+                  setGoal(
+                    `Run an authorized, non-destructive Wave 0-6 assessment of ${pf.suggested_scope.join(", ")} using the ${pf.recommended_playbook} playbook across DNS, Firewall/WAF, DB posture, Process/Services, and Files/Storage layers.`,
+                  );
+                }
+              }}
+            />
             <PlaybookSelector
               onApply={(pb) => {
                 if (!name.trim()) setName(pb.name);

@@ -2,7 +2,7 @@
 #
 # Single build & single configuration combining:
 #   - source-artex (Go + Next.js, embedded UI, hardening guards, LLM timeouts)
-#   - All 36 skills from ./skills and wordlists from ./wordlists
+#   - All 42 skills from ./skills, 10 hardening policy packs from ./policies, and wordlists from ./wordlists
 #   - Self-contained recon & origin-IP tools (zero ghcr.io/baarai/* dependency)
 #   - Optional profiles:
 #       browser      -> Playwright MCP HTTP sidecar (http://playwright-mcp:8931/mcp)
@@ -155,6 +155,7 @@ services:
       ARTEX_INTENT_BUDGET_TURNS: ${ARTEX_INTENT_BUDGET_TURNS:-0}
       ARTEX_CVE_INTEL_ONLINE: ${ARTEX_CVE_INTEL_ONLINE:-1}
       ARTEX_CVE_CACHE_TTL_HOURS: ${ARTEX_CVE_CACHE_TTL_HOURS:-24}
+      ARTEX_POLICIES_DIR: ${ARTEX_POLICIES_DIR:-/app/policies/hardening}
       NVD_API_KEY: ${NVD_API_KEY:-}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       ARTEX_JWT_KEY_DIR: /app/keys
@@ -165,6 +166,7 @@ services:
       - ./data/artex:/app/data
       - ./data/keys:/app/keys
       - ./skills:/app/skills:ro
+      - ./policies:/app/policies:ro
       - ./wordlists:/opt/wordlists:ro
       - ./Memory-Research-Autumn/AI-memory.md:/opt/knowledge/AI-memory.md:ro
     healthcheck:

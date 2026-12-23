@@ -1,0 +1,4 @@
+{"id":"gold-001","summary":"Synthetic confirmed missing HSTS header on HTTPS login route","expected_verdict":"confirmed","required_cves":[]}
+{"id":"gold-002","summary":"Synthetic backported distro package flagged solely on upstream banner","expected_verdict":"false_positive","required_cves":["CVE-2026-00001"]}
+{"id":"gold-003","summary":"Synthetic unpatched external dependency matching advisory fixed version","expected_verdict":"confirmed","required_cves":["CVE-2026-00002"]}
+{"id":"gold-004","summary":"Synthetic secret redaction regression check in remediation output","expected_verdict":"confirmed","contains_secret":true}

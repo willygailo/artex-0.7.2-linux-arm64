@@ -66,3 +66,25 @@ func TestPlannerSystemIncludesSwarmRoles(t *testing.T) {
 		}
 	}
 }
+
+func TestSwarmRoleEnumMatchesCatalog(t *testing.T) {
+	enum := swarmRoleEnum()
+	roles := SwarmRoles()
+	if len(enum) != len(roles)+1 {
+		t.Fatalf("expected %d roles in swarmRoleEnum (incl. worker), got %d", len(roles)+1, len(enum))
+	}
+	seen := map[string]bool{}
+	for _, k := range enum {
+		seen[k] = true
+	}
+	for _, want := range []string{"worker", "cve_intel_worker", "remediation_worker"} {
+		if !seen[want] {
+			t.Fatalf("swarmRoleEnum missing %q", want)
+		}
+	}
+	for _, r := range roles {
+		if !seen[r.Key] {
+			t.Fatalf("swarmRoleEnum missing catalog role %q", r.Key)
+		}
+	}
+}

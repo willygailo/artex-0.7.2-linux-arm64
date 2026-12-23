@@ -260,6 +260,10 @@ export const api = {
     planHeartbeatSeconds?: number;
     coverageEnabled?: boolean;
     interceptRules?: AssetInterceptRuleInput[];
+    playbookKey?: string;
+    targetInput?: string;
+    confirmedScope?: boolean;
+    roe?: import("./types").InlineRoEInput;
   }) =>
     post<Task>("/tasks", {
       name: input.name ?? "",
@@ -274,6 +278,15 @@ export const api = {
       plan_heartbeat_seconds: input.planHeartbeatSeconds ?? 0, // 0 = 后端归一到默认 600(10min)
       coverage_enabled: input.coverageEnabled ?? true, // 默认开;false=关闭资产覆盖度功能
       intercept_rules: input.interceptRules ?? [], // 任务级资产拦截规则
+      ...(input.playbookKey ? { playbook_key: input.playbookKey } : {}),
+      ...(input.targetInput ? { target_input: input.targetInput } : {}),
+      ...(input.confirmedScope !== undefined ? { confirmed_scope: input.confirmedScope } : {}),
+      ...(input.roe ? { roe: input.roe } : {}),
+    }),
+  preflightTargets: (target: string, playbookKey?: string) =>
+    post<import("./types").PreflightResponse>("/tasks/preflight", {
+      target,
+      playbook_key: playbookKey ?? "",
     }),
   taskCategories: () => get<{ categories: TaskCategory[] }>("/task-categories").then((r) => arr(r.categories)),
   updateTask: (id: string, input: { name?: string; pinned?: boolean }) => patch<Task>(`/tasks/${id}`, input),
@@ -394,6 +407,34 @@ export const api = {
   taskReportDownloadUrl: (id: string, reportId: number, format: "html" | "md" | "md-zip" | "sarif" | "json" | "csv") =>
     `/api/tasks/${encodeURIComponent(id)}/reports/${reportId}/download?format=${format}`,
   taskRoE: (id: string) => get<import("./types").TaskRoE>(`/tasks/${id}/roe`),
+  taskSurface: (id: string) => get<import("./types").TaskSurfaceSnapshot>(`/tasks/${encodeURIComponent(id)}/surface`),
+  rebuildTaskSurface: (id: string) =>
+    post<import("./types").TaskSurfaceSnapshot>(`/tasks/${encodeURIComponent(id)}/surface/rebuild`, {}),
+  taskHypotheses: (id: string, status?: string) =>
+    get<{ hypotheses: import("./types").TaskHypothesis[] }>(
+      `/tasks/${encodeURIComponent(id)}/hypotheses${status ? `?status=${encodeURIComponent(status)}` : ""}`,
+    ),
+  createTaskHypothesis: (
+    id: string,
+    body: {
+      title: string;
+      surface_layer: "dns" | "firewall" | "db" | "process" | "files";
+      weakspot_class?: string;
+      rationale?: string;
+      exposure?: string;
+      criticality?: string;
+      confidence?: string;
+    },
+  ) => post<{ hypothesis: import("./types").TaskHypothesis }>(`/tasks/${encodeURIComponent(id)}/hypotheses`, body),
+  updateTaskHypothesis: (
+    id: string,
+    hid: number,
+    body: { status?: string; confidence?: string },
+  ) =>
+    patch<{ hypothesis: import("./types").TaskHypothesis }>(
+      `/tasks/${encodeURIComponent(id)}/hypotheses/${hid}`,
+      body,
+    ),
   updateTaskRoE: (
     id: string,
     body: {

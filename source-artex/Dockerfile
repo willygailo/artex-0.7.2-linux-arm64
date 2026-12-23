@@ -13,7 +13,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ARG ARTEX_VERSION=0.3.15-unified
 LABEL org.opencontainers.image.title="ARTEX Unified" \
       org.opencontainers.image.version="${ARTEX_VERSION}" \
-      org.opencontainers.image.description="Self-contained non-root ARTEX (Go + Next.js) with 43+ core tools (+ optional packs), templates, sqlmap, 36 skills, and wordlists"
+      org.opencontainers.image.description="Self-contained non-root ARTEX (Go + Next.js) with 43+ core tools (+ optional packs), templates, sqlmap, 42 skills, 10 hardening policy packs, 17 Swarm specialists, and wordlists"
 
 # Core CLI + DNS/TLS/web-audit packages from Debian bookworm (matches cached layer!).
 RUN set -eux; \
@@ -240,6 +240,7 @@ echo "=== Templates / Wordlists / Skills ==="
 if [ -d /opt/nuclei-templates ]; then echo "  [OK] /opt/nuclei-templates"; else echo "  [MISSING] /opt/nuclei-templates"; fi
 if [ -d /opt/wordlists ]; then echo "  [OK] /opt/wordlists ($(ls -1 /opt/wordlists | wc -l) entries)"; else echo "  [MISSING] /opt/wordlists"; fi
 if [ -d /app/skills ]; then echo "  [OK] /app/skills ($(find /app/skills -mindepth 2 -maxdepth 2 -name SKILL.md | wc -l) skills)"; else echo "  [MISSING] /app/skills"; fi
+if [ -d /app/policies/hardening ]; then echo "  [OK] /app/policies/hardening ($(find /app/policies/hardening -maxdepth 1 -name '*.yaml' | wc -l) packs)"; else echo "  [MISSING] /app/policies/hardening"; fi
 EOF
 RUN chmod 0755 /usr/local/bin/artex-toolcheck
 
@@ -254,11 +255,13 @@ WORKDIR /app
 COPY --chown=10001:10001 .docker-staging/artex /app/artex
 COPY --chown=10001:10001 source-artex/start.sh /app/start.sh
 COPY --chown=10001:10001 skills/ /app/skills/
+COPY --chown=10001:10001 policies/ /app/policies/
 COPY --chown=10001:10001 wordlists/ /opt/wordlists/
-RUN chmod +x /app/artex /app/start.sh && chmod -R a+rX /app/skills /opt/wordlists
+RUN chmod +x /app/artex /app/start.sh && chmod -R a+rX /app/skills /app/policies /opt/wordlists
 
 ENV HOME=/home/artex \
     ARTEX_JWT_KEY_DIR=/app/keys \
+    ARTEX_POLICIES_DIR=/app/policies/hardening \
     ARTEX_DISABLE_SELFUPDATE=1 \
     WORDLISTS_DIR=/opt/wordlists \
     FFUF_WORDLISTS_DIR=/opt/wordlists

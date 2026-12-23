@@ -1,0 +1,18 @@
+domain: "TLS & Transport"
+slug: "tls-transport"
+version: "1.0"
+controls:
+  - id: TLS-001
+    title: "Enforce TLS 1.2/1.3 with AEAD ciphers"
+    severity: high
+    keywords: ["tls", "ssl", "https", "cipher", "certificate", "cert", "mixed content"]
+    frameworks: ["OWASP-ASVS-9.1", "CIS-Web-4.1", "NIST-CSF-PR.DS-2"]
+    remediation: "Disable TLS 1.0/1.1 and weak CBC/RC4 ciphers; renew certificates automatically before expiry."
+    snippet: "ssl_protocols TLSv1.2 TLSv1.3;\nssl_prefer_server_ciphers on;"
+  - id: TLS-002
+    title: "Enable HTTP Strict Transport Security (HSTS)"
+    severity: medium
+    keywords: ["hsts", "strict-transport-security"]
+    frameworks: ["OWASP-ASVS-9.2", "NIST-CSF-PR.DS-2"]
+    remediation: "Send Strict-Transport-Security with at least max-age=31536000 and includeSubDomains after verifying HTTPS coverage."
+    snippet: "add_header Strict-Transport-Security \"max-age=31536000; includeSubDomains\" always;"

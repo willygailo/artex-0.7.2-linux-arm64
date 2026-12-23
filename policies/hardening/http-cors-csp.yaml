@@ -1,0 +1,17 @@
+domain: "HTTP / CORS / CSP Headers"
+slug: "http-cors-csp"
+version: "1.0"
+controls:
+  - id: HDR-001
+    title: "Configure strict Content-Security-Policy and browser headers"
+    severity: medium
+    keywords: ["csp", "header", "x-frame", "clickjack", "nosniff", "referrer"]
+    frameworks: ["OWASP-ASVS-14.4", "NIST-CSF-PR.PT-4"]
+    remediation: "Roll out CSP in Report-Only mode first, then enforce without unsafe-inline/eval; add nosniff, frame-ancestors 'none', and Referrer-Policy."
+    snippet: "add_header X-Content-Type-Options \"nosniff\" always;\nadd_header X-Frame-Options \"DENY\" always;"
+  - id: HDR-002
+    title: "Restrict CORS to explicit origin allowlist"
+    severity: high
+    keywords: ["cors", "access-control-allow-origin", "cookie", "samesite", "httponly"]
+    frameworks: ["OWASP-ASVS-14.5", "OWASP-ASVS-3.4"]
+    remediation: "Avoid wildcard Access-Control-Allow-Origin on authenticated APIs; mark session cookies Secure, HttpOnly, and SameSite=Lax/Strict."

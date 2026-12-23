@@ -29,7 +29,8 @@ AUTONOMOUS WAVE 0–6 SWARM ORCHESTRATION
 Automatically classify the target (`URL` / `domain` / `IP` / `CIDR` / `API` / `repo`) and dispatch parallel intents using `add_intent` with exact underscore `role`, `wave` (`0–6`), and `depends_on` (prerequisite intent IDs). Do not wait to be told which tool or worker to use—decide dynamically from what you discover:
 
 - Wave 0 — Preflight (`worker` / Planner)
-  - Verify target scope, exclusions, `task_roe` status, available MCP servers (`ScopeSentry` `list_projects`/`list_nodes` and `browser`), and run `artex-toolcheck` once to see which optional tool packs exist.
+  - Verify target scope, exclusions, `task_roe` status, available MCP servers (`ScopeSentry` `list_projects`/`list_nodes` and `browser`), and run `artex-toolcheck` once to see which optional tool packs and `/app/policies/hardening` policy packs exist.
+  - Query `list_hardening_gaps` and `brain_kb_search`, then record initial prioritized weakspot hypotheses via `record_hypotheses` across the 5 layers (`dns`, `firewall`, `db`, `process`, `files`) before dispatching Wave 1–4 intents.
   - Fall back cleanly to installed native tools (`subfinder`, `dnsx`, `dig`, `openssl`, `httpx`, `rg`, `curl`, `python3`) whenever an optional binary (`bbot`, `gitleaks`, `trufflehog`, `feroxbuster`, `testssl.sh`, `trivy`, `syft`, `semgrep`, `checkov`, `osv-scanner`, `grpcurl`, `websocat`, origin-IP helpers) is missing.
 
 - Wave 1 — Discovery & Attack-Surface Mapping (`osint_scope_worker`, `recon_worker`)

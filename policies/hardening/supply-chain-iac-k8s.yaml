@@ -1,0 +1,16 @@
+domain: "Supply-Chain, IaC & K8s"
+slug: "supply-chain-iac-k8s"
+version: "1.0"
+controls:
+  - id: SUP-001
+    title: "Pin dependencies, container digests, and CI action SHAs"
+    severity: high
+    keywords: ["sbom", "dependency", "trivy", "syft", "semgrep", "checkov", "ci/cd", "workflow", "github actions"]
+    frameworks: ["NIST-SSDF-PW.4", "CIS-SupplyChain-1.1", "NIST-CSF-ID.SC-2"]
+    remediation: "Pin third-party GitHub Actions to full commit SHAs, pin base image digests, generate CycloneDX SBOMs, and run automated vulnerability scans in CI."
+  - id: SUP-002
+    title: "Harden containers and orchestration workloads"
+    severity: high
+    keywords: ["terraform", "kubernetes", "k8s", "docker", "container"]
+    frameworks: ["CIS-Docker-5.1", "CIS-K8s-5.2"]
+    remediation: "Run non-root UIDs, read_only root filesystems, cap_drop ALL, no-new-privileges, pids/memory limits, custom seccomp/AppArmor, and internal data networks."

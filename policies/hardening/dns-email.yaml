@@ -1,0 +1,16 @@
+domain: "DNS & Email Security"
+slug: "dns-email"
+version: "1.0"
+controls:
+  - id: DNS-001
+    title: "Harden DNS zone transfers, DNSSEC, and dangling records"
+    severity: medium
+    keywords: ["dns", "axfr", "dnssec", "caa", "subdomain takeover", "cname"]
+    frameworks: ["CIS-Net-1.1", "NIST-CSF-PR.IP-1"]
+    remediation: "Restrict AXFR to authorized secondaries, enable DNSSEC, publish CAA records, and remove dangling CNAME records promptly."
+  - id: DNS-002
+    title: "Publish SPF, DKIM, and DMARC enforcement records"
+    severity: medium
+    keywords: ["spf", "dmarc", "dkim"]
+    frameworks: ["NIST-CSF-PR.AC-3"]
+    remediation: "Align SPF/DKIM and progress DMARC policy from p=none to p=quarantine and p=reject once legitimate senders are verified."

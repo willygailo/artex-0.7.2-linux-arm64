@@ -1,0 +1,16 @@
+domain: "Cloud, Edge & WAF"
+slug: "cloud-edge-waf"
+version: "1.0"
+controls:
+  - id: CLD-001
+    title: "Block unintended public access on object storage"
+    severity: high
+    keywords: ["s3", "gcs", "azure", "bucket", "storage"]
+    frameworks: ["CIS-AWS-2.1", "NIST-CSF-PR.AC-4"]
+    remediation: "Enable account-level public access blocks, enforce encryption at rest, and audit bucket IAM policies regularly."
+  - id: CLD-002
+    title: "Restrict origin exposure and sensitive response caching"
+    severity: medium
+    keywords: ["cdn", "waf", "origin", "cache-control", "cloudfront", "cloudflare"]
+    frameworks: ["OWASP-ASVS-14.3", "NIST-CSF-PR.PT-4"]
+    remediation: "Restrict origin ingress to CDN egress ranges or authenticated mTLS, and send Cache-Control: no-store on authenticated responses."

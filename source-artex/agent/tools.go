@@ -1082,7 +1082,7 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 	}
 	role, ok := NormalizeSwarmRole(it.Role)
 	if !ok {
-		return 0, fmt.Errorf("unknown swarm role %q: valid roles are recon_worker, service_worker, nuclei_worker, webapp_worker, secrets_worker, verifier_worker, cms_worker, sast_worker, browser_worker, cloud_worker, osint_scope_worker, auth_sso_worker, iac_k8s_worker, realtime_api_worker, purple_team_worker, or worker", it.Role)
+		return 0, fmt.Errorf("unknown swarm role %q: valid roles are %s", it.Role, strings.Join(swarmRoleEnum(), ", "))
 	}
 	payload := map[string]any{"summary": it.Summary}
 	if role != "" && role != "worker" {
@@ -1126,7 +1126,7 @@ func (t *ToolSet) addIntent() actool.CoreTool {
 			"asset_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Target asset id(s) to test/attack for this direction (**pass whenever possible**, 0/1/multiple; these are asset ids returned by list_assets, not exploration node ids): which assets (sites/endpoints/parameters/hosts, etc.) this exploration direction targets. Whenever the direction focuses on specific assets, be sure to include them — this is the structured marker of which targets this exploration hits, used for coverage deduplication and linking intents into the asset chain. Leave empty only for purely global reconnaissance with no specific target asset."},
 			"parent_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Upstream anchor id(s) (optional, 0/1/multiple): which confirmed fact/finding node(s) this direction derives from. **Only existing fact/finding node ids are allowed — never intents/goals/hints** — intents must be anchored in confirmed knowledge (discovery-driven, not ungrounded planning). Pass multiple when several facts combine into a new intent; leave empty for top-level new reconnaissance directions (automatically linked to the task's origin fact)."},
 			"priority":   intp("Priority 0-10, default 5"),
-			"role":       map[string]any{"type": "string", "description": "Optional Swarm specialist worker role (defaults to generic 'worker').", "enum": []string{"worker", "recon_worker", "service_worker", "nuclei_worker", "webapp_worker", "secrets_worker", "verifier_worker", "cms_worker", "sast_worker", "browser_worker", "cloud_worker", "osint_scope_worker", "auth_sso_worker", "iac_k8s_worker", "realtime_api_worker", "purple_team_worker"}},
+			"role":       map[string]any{"type": "string", "description": "Optional Swarm specialist worker role (defaults to generic 'worker').", "enum": swarmRoleEnum()},
 			"wave":       intp("Optional execution wave 0-6 (0=preflight, 1=ASM/recon, 2=service/cloud/IaC, 3=web/API/auth/realtime/browser, 4=nuclei/secrets/SAST, 5=verification, 6=purple-team/report)"),
 			"depends_on": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Optional prerequisite intent node IDs that must finish before this intent can be claimed."},
 		}),
@@ -2140,6 +2140,18 @@ func (t *ToolSet) listWorkerTraces() actool.CoreTool {
 		})
 }
 
+// swarmRoleEnum returns "worker" followed by every canonical SwarmRole key from
+// SwarmRoles() so tool schemas and validation errors never drift from code.
+func swarmRoleEnum() []string {
+	roles := SwarmRoles()
+	out := make([]string, 0, len(roles)+1)
+	out = append(out, "worker")
+	for _, r := range roles {
+		out = append(out, r.Key)
+	}
+	return out
+}
+
 // PlannerTools is the read + intent-generation + goal-judgement tool set.
 func (t *ToolSet) PlannerTools() []actool.CoreTool {
 	return []actool.CoreTool{
@@ -2150,6 +2162,9 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		t.killWorkTool(), t.steerWorkTool(),
 		// report_finding：规划态势研判时若自身已确证漏洞，可直接登记（与 worker 同工具）。
 		t.addFinding(),
+		// Defensive Brain, Hardening & Structured Brainstorming tools.
+		t.brainKBSearchTool(), t.brainCorrelateTool(), t.listHardeningGapsTool(),
+		t.recordHypothesesTool(), t.listHypothesesTool(), t.proposeKBImprovementTool(),
 		// list_companies：查看企业列表 + scope + 资产数（拿 company_id / 理解归属范围）。
 		t.listCompanies(),
 		// list_assets：规划时按 DSL 检索全资产库（配合 list_untested_assets 的"范围内未测"视角，

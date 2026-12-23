@@ -1,0 +1,16 @@
+domain: "API, GraphQL & Realtime"
+slug: "api-graphql-realtime"
+version: "1.0"
+controls:
+  - id: API-001
+    title: "Disable unneeded introspection/reflection and enforce schema validation"
+    severity: medium
+    keywords: ["api", "graphql", "introspection", "openapi", "swagger", "rest"]
+    frameworks: ["OWASP-API8-2023", "OWASP-ASVS-13.1"]
+    remediation: "Disable production GraphQL introspection/gRPC reflection when unneeded, apply query depth/cost limits, and keep OpenAPI inventory current."
+  - id: API-002
+    title: "Protect WebSocket and gRPC endpoints"
+    severity: high
+    keywords: ["websocket", "cswsh", "grpc"]
+    frameworks: ["OWASP-ASVS-13.2", "NIST-CSF-PR.AC-5"]
+    remediation: "Validate Origin headers on WebSocket upgrades and require mutual TLS or bearer authentication on gRPC services."

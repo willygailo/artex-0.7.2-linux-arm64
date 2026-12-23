@@ -72,6 +72,39 @@ else
 fi
 
 echo
+echo "=== 2b. Hardening Policy Packs (policies/hardening/*.yaml) ==="
+if python3 - "$ROOT_DIR" <<'PY'
+import pathlib, re, sys
+
+root = pathlib.Path(sys.argv[1])
+pdir = root / "policies" / "hardening"
+files = sorted(pdir.glob("*.yaml"))
+if len(files) < 10:
+    print(f"Expected >=10 hardening policy packs, found {len(files)}", file=sys.stderr)
+    sys.exit(1)
+
+bad = 0
+for pf in files:
+    text = pf.read_text(encoding="utf-8")
+    for field in ("domain:", "slug:", "version:", "controls:"):
+        if not re.search(rf"^{field}\s*", text, re.M):
+            print(f"MISSING {field} in {pf.relative_to(root)}", file=sys.stderr)
+            bad += 1
+    if not re.search(r"^\s*-\s*id:\s*\S+", text, re.M):
+        print(f"NO CONTROLS defined in {pf.relative_to(root)}", file=sys.stderr)
+        bad += 1
+
+if bad:
+    sys.exit(1)
+print(f"Validated {len(files)} hardening policy packs")
+PY
+then
+  pass "All policies/hardening/*.yaml packs valid"
+else
+  fail "One or more hardening policy packs invalid"
+fi
+
+echo
 echo "=== 3. Wordlist hygiene (fetch-seclists.sh --verify-local) ==="
 if ./wordlists/fetch-seclists.sh --verify-local; then
   pass "Bundled wordlists hygiene valid"

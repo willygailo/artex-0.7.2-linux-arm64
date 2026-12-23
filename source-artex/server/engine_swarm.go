@@ -8,15 +8,18 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/surface"
 )
 
 // SwarmWaveSnapshot summarizes execution progress for one methodology wave (0–6).
 type SwarmWaveSnapshot struct {
-	Wave   int `json:"wave"`
-	Queued int `json:"queued"`
-	Active int `json:"active"`
-	Done   int `json:"done"`
-	Failed int `json:"failed"`
+	Wave           int    `json:"wave"`
+	Queued         int    `json:"queued"`
+	Active         int    `json:"active"`
+	Done           int    `json:"done"`
+	Failed         int    `json:"failed"`
+	WaveGateReady  bool   `json:"gate_ready"`
+	WaveGateReason string `json:"gate_reason,omitempty"`
 }
 
 // SwarmRoleSnapshot summarizes live execution state for one worker role inside a task.
@@ -24,6 +27,7 @@ type SwarmRoleSnapshot struct {
 	Key           string   `json:"key"`
 	Name          string   `json:"name"`
 	Description   string   `json:"description,omitempty"`
+	Skills        []string `json:"skills,omitempty"`
 	MaxConcurrent int      `json:"max_concurrent"` // 0 = bounded only by task worker pool
 	Paused        bool     `json:"paused"`
 	Active        int      `json:"active"`
@@ -245,7 +249,7 @@ func (e *Engine) maybeEnqueueAutoVerifier(t *Task, sourceIntentID int64, sourceR
 	if t == nil || t.Store == nil || e.m == nil || e.m.pg == nil {
 		return
 	}
-	if sourceRole == "verifier_worker" || sourceRole == "purple_team_worker" {
+	if sourceRole == "verifier_worker" || sourceRole == "purple_team_worker" || sourceRole == "cve_intel_worker" || sourceRole == "remediation_worker" {
 		return
 	}
 	taskNum, err := strconv.ParseInt(t.ID, 10, 64)
@@ -261,12 +265,14 @@ func (e *Engine) maybeEnqueueAutoVerifier(t *Task, sourceIntentID int64, sourceR
 		if _, loaded := e.autoVerifySent.LoadOrStore(key, true); loaded {
 			continue
 		}
-		summary := fmt.Sprintf("[Auto-Verify] Independently reproduce/refute %s finding #%d (%s) and report confirmed status with redacted evidence.",
-			strings.ToUpper(f.Severity), f.ID, f.VulnClass)
+		layer := surface.ClassifyFindingLayer(f)
+		summary := fmt.Sprintf("[Auto-Verify][%s] Independently reproduce/refute %s finding #%d (%s) and report confirmed status with redacted evidence.",
+			strings.ToUpper(layer), strings.ToUpper(f.Severity), f.ID, f.VulnClass)
 		payload := map[string]any{
 			"summary":                summary,
 			"role":                   "verifier_worker",
 			"wave":                   5,
+			"surface_layer":          layer,
 			"auto_verify_finding_id": f.ID,
 		}
 		if sourceIntentID > 0 {
@@ -311,6 +317,7 @@ func (e *Engine) SwarmSnapshot(t *Task) SwarmTaskSnapshot {
 			Key:           r.Key,
 			Name:          r.Name,
 			Description:   r.Description,
+			Skills:        append([]string(nil), r.Skills...),
 			MaxConcurrent: capLimit,
 			Paused:        pausedMap[r.Key],
 			Workers:       []string{},
@@ -380,6 +387,24 @@ func (e *Engine) SwarmSnapshot(t *Task) SwarmTaskSnapshot {
 				}
 			}
 		}
+	}
+
+	// Compute advisory wave-gate readiness without deadlocking manual intents.
+	completedPrior := 0
+	for w := 0; w <= 6; w++ {
+		if w == 0 {
+			waves[w].WaveGateReady = true
+			waves[w].WaveGateReason = "Preflight open"
+		} else if completedPrior > 0 || waves[w].Active > 0 || waves[w].Done > 0 || waves[w].Queued > 0 {
+			waves[w].WaveGateReady = true
+			if w >= 5 && completedPrior == 0 {
+				waves[w].WaveGateReason = "Active without completed earlier wave"
+			}
+		} else {
+			waves[w].WaveGateReady = false
+			waves[w].WaveGateReason = fmt.Sprintf("Waiting for prior wave outputs (W0-W%d)", w-1)
+		}
+		completedPrior += waves[w].Done
 	}
 
 	return SwarmTaskSnapshot{

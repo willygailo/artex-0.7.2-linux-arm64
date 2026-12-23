@@ -49,10 +49,12 @@ import { OverviewTab } from "./_tabs/overview-tab";
 import { ReportTab } from "./_tabs/report-tab";
 import { RetestsTab } from "./_tabs/retests-tab";
 import { SessionsTab } from "./_tabs/sessions-tab";
+import { SurfaceTab } from "./_tabs/surface-tab";
 
 const TABS = [
   { value: "sessions", label: "Sessions" },
   { value: "overview", label: "Overview" },
+  { value: "surface", label: "Surface Map" },
   { value: "graph", label: "Exploration Graph" },
   { value: "broadcast", label: "Broadcast" },
   { value: "findings", label: "Findings" },
@@ -467,6 +469,9 @@ function TaskDetailInner() {
         </TabsContent>
         <TabsContent value="overview" className="mt-0">
           <OverviewTab taskId={id} />
+        </TabsContent>
+        <TabsContent value="surface" className="mt-0">
+          <SurfaceTab taskId={id} />
         </TabsContent>
         <TabsContent value="graph" className="mt-0">
           <GraphTab taskId={id} />

@@ -251,6 +251,7 @@ echo "=== Templates / Wordlists / Skills ==="
 if [ -d /opt/nuclei-templates ]; then echo "  [OK] /opt/nuclei-templates"; else echo "  [MISSING] /opt/nuclei-templates"; fi
 if [ -d /opt/wordlists ]; then echo "  [OK] /opt/wordlists ($(ls -1 /opt/wordlists | wc -l) entries)"; else echo "  [MISSING] /opt/wordlists"; fi
 if [ -d /app/skills ]; then echo "  [OK] /app/skills ($(find /app/skills -mindepth 2 -maxdepth 2 -name SKILL.md | wc -l) skills)"; else echo "  [MISSING] /app/skills"; fi
+if [ -d /app/policies/hardening ]; then echo "  [OK] /app/policies/hardening ($(find /app/policies/hardening -maxdepth 1 -name '*.yaml' | wc -l) packs)"; else echo "  [MISSING] /app/policies/hardening"; fi
 EOF
 RUN chmod 0755 /usr/local/bin/artex-toolcheck
 
@@ -264,11 +265,13 @@ WORKDIR /app
 COPY --from=go-builder --chown=10001:10001 /out/artex /app/artex
 COPY --chown=10001:10001 source-artex/start.sh /app/start.sh
 COPY --chown=10001:10001 skills/ /app/skills/
+COPY --chown=10001:10001 policies/ /app/policies/
 COPY --chown=10001:10001 wordlists/ /opt/wordlists/
-RUN chmod +x /app/artex /app/start.sh && chmod -R a+rX /app/skills /opt/wordlists
+RUN chmod +x /app/artex /app/start.sh && chmod -R a+rX /app/skills /app/policies /opt/wordlists
 
 ENV HOME=/home/artex \
     ARTEX_JWT_KEY_DIR=/app/keys \
+    ARTEX_POLICIES_DIR=/app/policies/hardening \
     ARTEX_DISABLE_SELFUPDATE=1 \
     WORDLISTS_DIR=/opt/wordlists \
     FFUF_WORDLISTS_DIR=/opt/wordlists

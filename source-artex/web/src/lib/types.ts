@@ -1656,12 +1656,15 @@ export interface SwarmWaveStatus {
   active: number;
   done: number;
   failed: number;
+  gate_ready?: boolean;
+  gate_reason?: string;
 }
 
 export interface SwarmRoleStatus {
   key: string;
   name: string;
   description?: string;
+  skills?: string[];
   max_concurrent: number;
   paused?: boolean;
   active: number;
@@ -1669,6 +1672,107 @@ export interface SwarmRoleStatus {
   done: number;
   failed: number;
   workers: string[];
+}
+
+export interface PreflightTargetResult {
+  raw: string;
+  normalized: string;
+  kind: "url" | "domain" | "ip" | "cidr" | "invalid";
+  is_private?: boolean;
+  decision: "allowed" | "requires_roe" | "blocked" | "invalid";
+  reason?: string;
+  surface_hints?: string[];
+}
+
+export interface PreflightResponse {
+  targets: PreflightTargetResult[];
+  recommended_playbook: string;
+  recommended_roles: string[];
+  recommended_skills: string[];
+  recommended_roe_profile: RoEProfile;
+  suggested_scope: string[];
+  requires_roe_confirmation: boolean;
+  has_blocked_targets: boolean;
+  has_invalid_targets: boolean;
+  warnings?: string[];
+  preflight_checklist: string[];
+}
+
+export interface InlineRoEInput {
+  client: string;
+  auth_ref: string;
+  approver: string;
+  profile: RoEProfile;
+  notes: string;
+  expires_at: string;
+}
+
+export interface TaskHypothesis {
+  id: number;
+  task_id: number;
+  title: string;
+  surface_layer: "dns" | "firewall" | "db" | "process" | "files";
+  weakspot_class: string;
+  rationale: string;
+  priority_score: number;
+  confidence: "inferred" | "observed" | "verified" | "refuted";
+  status: "brainstormed" | "dispatched" | "verified" | "refuted" | "deferred";
+  evidence_ids?: number[];
+  asset_ids?: number[];
+  intent_id?: number | null;
+  kb_refs?: string[];
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SurfaceLayerSummary {
+  key: "dns" | "firewall" | "db" | "process" | "files";
+  title: string;
+  target_box: string;
+  status: "pass" | "needs_hardening" | "critical_gap";
+  asset_count: number;
+  finding_count: number;
+  highest_severity?: string;
+  sample_assets?: string[];
+  control_checks?: string[];
+  recommendation: string;
+}
+
+export interface DBPostureItem {
+  control: string;
+  status: "pass" | "attention" | "critical_gap" | "unknown";
+  detail: string;
+}
+
+export interface SurfaceExposureLink {
+  id: number;
+  task_id: number;
+  src_layer: string;
+  dst_layer: string;
+  src_asset_id?: number | null;
+  dst_asset_id?: number | null;
+  relation: string;
+  risk_note: string;
+  control_gap: string;
+  finding_ids?: number[];
+  created_at: string;
+}
+
+export interface SurfaceChokePoint {
+  layer: string;
+  severity: string;
+  title: string;
+  mitigation: string;
+  finding_refs: number;
+}
+
+export interface TaskSurfaceSnapshot {
+  task_id: number;
+  layers: SurfaceLayerSummary[];
+  db_posture: DBPostureItem[];
+  exposure_links: SurfaceExposureLink[];
+  choke_points: SurfaceChokePoint[];
 }
 
 export interface TaskSwarmStatus {

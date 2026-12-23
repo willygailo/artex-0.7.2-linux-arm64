@@ -140,6 +140,11 @@ export function SwarmStatusCard({ taskId }: { taskId: string }) {
                     {w.active > 0 ? ` · ${w.active} run` : ""}
                     {w.queued > 0 ? ` · ${w.queued} q` : ""}
                   </span>
+                  {w.gate_ready === false && (
+                    <span className="ml-1.5 text-[10px] text-amber-600 dark:text-amber-400" title={w.gate_reason}>
+                      wait
+                    </span>
+                  )}
                 </div>
               );
             })}
@@ -170,6 +175,18 @@ export function SwarmStatusCard({ taskId }: { taskId: string }) {
                     </Badge>
                   </div>
                   <div className="mt-1 font-mono text-[11px] text-muted-foreground">{r.key}</div>
+                  {r.skills && r.skills.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {r.skills.slice(0, 4).map((sk) => (
+                        <Badge key={sk} variant="secondary" className="px-1.5 py-0 text-[9px] font-mono">
+                          {sk}
+                        </Badge>
+                      ))}
+                      {r.skills.length > 4 && (
+                        <span className="text-[9px] text-muted-foreground">+{r.skills.length - 4}</span>
+                      )}
+                    </div>
+                  )}
                   <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
                     <span>Queued: {r.queued}</span>
                     <span>Done: {r.done}</span>
