@@ -36,10 +36,12 @@ func (s *Server) webuiHandler() http.Handler {
 		// 3) <p>.html
 		// 4) SPA 兜底 → index.html（交给客户端路由）
 		for _, cand := range []string{p, p + "/index.html", p + ".html"} {
+			setWebUISecurityHeaders(w, cand)
 			if serveFileIfExists(w, r, root, cand) {
 				return
 			}
 		}
+		setWebUISecurityHeaders(w, "index.html")
 		http.ServeFileFS(w, r, root, "index.html")
 	})
 }

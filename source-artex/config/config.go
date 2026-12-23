@@ -5,6 +5,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -96,15 +97,33 @@ func Path() string {
 	return candidates[0]
 }
 
-// Load reads and parses the config file. A missing/unreadable file yields a zero
-// Config (so callers fall back to defaults) rather than an error.
-func Load() Config {
+// LoadStrict reads and parses the config file. Missing files return a zero
+// Config and nil error so callers fall back to environment variables/defaults;
+// unreadable or malformed existing files return an error.
+func LoadStrict() (Config, error) {
 	var c Config
-	b, err := os.ReadFile(Path())
+	p := Path()
+	b, err := os.ReadFile(p)
 	if err != nil {
-		return c
+		if os.IsNotExist(err) {
+			return c, nil
+		}
+		return c, fmt.Errorf("read config %s: %w", p, err)
 	}
-	_ = json.Unmarshal(b, &c)
+	if err := json.Unmarshal(b, &c); err != nil {
+		return Config{}, fmt.Errorf("parse config %s: %w", p, err)
+	}
+	return c, nil
+}
+
+// Load reads and parses the config file. A missing file yields a zero Config;
+// read/parse errors on an existing file are logged loudly and fall back to zero.
+func Load() Config {
+	c, err := LoadStrict()
+	if err != nil {
+		log.Printf("[config] warning: %v", err)
+		return Config{}
+	}
 	return c
 }
 
@@ -122,7 +141,9 @@ func SkillDir() string {
 	} else {
 		d = filepath.Join(BaseDir(), "skills")
 	}
-	_ = os.MkdirAll(d, 0o755)
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		log.Printf("[config] warning: failed to create skill dir %s: %v", d, err)
+	}
 	return d
 }
 
@@ -204,11 +225,12 @@ func (d Database) buildDSN() string {
 	return u.String()
 }
 
-// String is a redacted view of the resolved DSN (password masked) for logging.
+// Redact returns a safe view of the resolved DSN (password masked) for logging.
+// Malformed DSNs never echo raw input because they may contain unescaped passwords.
 func Redact(dsn string) string {
 	u, err := url.Parse(dsn)
 	if err != nil {
-		return dsn
+		return "[INVALID_DSN_REDACTED]"
 	}
 	if u.User != nil {
 		if _, hasPw := u.User.Password(); hasPw {

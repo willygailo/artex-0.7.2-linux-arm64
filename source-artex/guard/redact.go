@@ -1,17 +1,29 @@
 package guard
 
 import (
+	"log"
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 )
 
+var redactDisabledWarnOnce sync.Once
+
 // redactSecretsEnabled reports whether outbound/report secret redaction is active.
-// Defaults to true; set ARTEX_REDACT_SECRETS=0/false/off/no to disable.
+// Defaults to true; ARTEX_STRICT_SECURITY=1 forces redaction on even if
+// ARTEX_REDACT_SECRETS=0 is set.
 func redactSecretsEnabled() bool {
+	strict := strings.ToLower(strings.TrimSpace(os.Getenv("ARTEX_STRICT_SECURITY")))
+	if strict == "1" || strict == "true" || strict == "on" || strict == "yes" {
+		return true
+	}
 	v := strings.ToLower(strings.TrimSpace(os.Getenv("ARTEX_REDACT_SECRETS")))
 	switch v {
 	case "0", "false", "off", "no":
+		redactDisabledWarnOnce.Do(func() {
+			log.Printf("[guard] warning: secret redaction disabled via ARTEX_REDACT_SECRETS=%s", v)
+		})
 		return false
 	default:
 		return true
@@ -41,30 +53,22 @@ var (
 	reQueryParam = regexp.MustCompile(`(?i)((?:api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|secret|password|passwd|pwd)=)([^&\s"'` + "`" + `<>]{6,})`)
 )
 
-func maskKeepEdges(s string) string {
-	if len(s) <= 8 {
-		return "[REDACTED]"
-	}
-	return s[:4] + "…" + s[len(s)-4:]
+func redactToken(string) string {
+	return "[REDACTED]"
 }
 
 var secretPatterns = []secretPattern{
 	{re: rePrivateKey, repl: func(string) string { return "[REDACTED_PRIVATE_KEY]" }},
-	{re: reAWSKey, repl: maskKeepEdges},
-	{re: reGitHubTok, repl: maskKeepEdges},
-	{re: reGitLabTok, repl: maskKeepEdges},
-	{re: reSlackTok, repl: maskKeepEdges},
-	{re: reOpenAIKey, repl: maskKeepEdges},
-	{re: reGoogleKey, repl: maskKeepEdges},
-	{re: reStripeKey, repl: maskKeepEdges},
-	{re: reSendGrid, repl: maskKeepEdges},
-	{re: reTwilioKey, repl: maskKeepEdges},
-	{re: reJWT, repl: func(s string) string {
-		if len(s) <= 16 {
-			return "[REDACTED_JWT]"
-		}
-		return s[:10] + "…[REDACTED_JWT]…" + s[len(s)-4:]
-	}},
+	{re: reAWSKey, repl: redactToken},
+	{re: reGitHubTok, repl: redactToken},
+	{re: reGitLabTok, repl: redactToken},
+	{re: reSlackTok, repl: redactToken},
+	{re: reOpenAIKey, repl: redactToken},
+	{re: reGoogleKey, repl: redactToken},
+	{re: reStripeKey, repl: redactToken},
+	{re: reSendGrid, repl: redactToken},
+	{re: reTwilioKey, repl: redactToken},
+	{re: reJWT, repl: func(string) string { return "[REDACTED_JWT]" }},
 }
 
 // RedactSecrets masks high-confidence credentials, API keys, tokens, JWTs,
@@ -84,14 +88,14 @@ func RedactSecrets(text string) string {
 		if len(parts) != 3 {
 			return m
 		}
-		return parts[1] + maskKeepEdges(strings.TrimSpace(parts[2]))
+		return parts[1] + "[REDACTED]"
 	})
 	out = reAuthHeader.ReplaceAllStringFunc(out, func(m string) string {
 		parts := reAuthHeader.FindStringSubmatch(m)
 		if len(parts) != 3 {
 			return m
 		}
-		return parts[1] + maskKeepEdges(parts[2])
+		return parts[1] + "[REDACTED]"
 	})
 	out = reQueryParam.ReplaceAllStringFunc(out, func(m string) string {
 		parts := reQueryParam.FindStringSubmatch(m)
@@ -99,10 +103,10 @@ func RedactSecrets(text string) string {
 			return m
 		}
 		val := parts[2]
-		if strings.HasPrefix(val, "[REDACTED") || strings.Contains(val, "…") {
+		if strings.HasPrefix(val, "[REDACTED") {
 			return m
 		}
-		return parts[1] + maskKeepEdges(val)
+		return parts[1] + "[REDACTED]"
 	})
 	return out
 }

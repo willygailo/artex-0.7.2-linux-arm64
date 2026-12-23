@@ -70,3 +70,31 @@ func TestPostgresDSNFromEnvParts(t *testing.T) {
 		t.Fatalf("expected ARTEX_PG_DSN override, got %q err %v", got, err)
 	}
 }
+
+func TestLoadStrictReportsMalformedJSON(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "bad.json")
+	if err := os.WriteFile(cfgPath, []byte(`{not valid json`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ARTEX_CONFIG", cfgPath)
+	if _, err := LoadStrict(); err == nil {
+		t.Fatal("expected error for malformed JSON config")
+	}
+
+	t.Setenv("ARTEX_CONFIG", filepath.Join(dir, "absent.json"))
+	if _, err := LoadStrict(); err != nil {
+		t.Fatalf("missing config should not error in LoadStrict: %v", err)
+	}
+}
+
+func TestRedactMasksValidAndInvalidDSN(t *testing.T) {
+	got := Redact("postgres://artex:supersecret@postgres:5432/artex?sslmode=require")
+	if got != "postgres://artex:%2A%2A%2A%2A@postgres:5432/artex?sslmode=require" && got != "postgres://artex:****@postgres:5432/artex?sslmode=require" {
+		t.Fatalf("unexpected redacted DSN: %q", got)
+	}
+	bad := Redact("://artex:leakedpass@host\n")
+	if bad != "[INVALID_DSN_REDACTED]" {
+		t.Fatalf("invalid DSN should return placeholder, got %q", bad)
+	}
+}

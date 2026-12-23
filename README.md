@@ -60,11 +60,11 @@ Use the dedicated single-purpose guides at the repo root:
 | :--- | :--- | :--- | :--- |
 | **ARTEX Web UI** | *(default)* | `artex-unified:${ARTEX_VERSION:-0.3.15-unified}` | http://127.0.0.1:8787 |
 | **Recording MITM Proxy** | *(default)* | *(same `artex` container)* | `http://127.0.0.1:8788` |
-| **PostgreSQL** | *(default)* | `postgres:16-alpine` | internal (`artex-net`) |
-| **Playwright `browser` MCP** | `browser` | `artex-playwright-mcp:latest` | `http://playwright-mcp:8931/mcp` *(internal)* |
-| **ScopeSentry Web UI & MCP** | `scopesentry` | `autumn27/scopesentry:latest` | http://127.0.0.1:8082 · `http://scope-sentry:8082/mcp` *(internal)* |
-| **ScopeSentry MongoDB / Redis** | `scopesentry` | `mongo:7.0.28` / `redis:7.0.11` | internal (`scopesentry-internal`) |
-| **ScopeSentry Scan Worker** | `scan` *(optional)* | `autumn27/scopesentry-scan:latest` | internal (`scopesentry-internal`) |
+| **PostgreSQL** | *(default)* | `postgres:16-alpine` (digest-pinned) | internal (`artex-db-net`, `internal: true`) |
+| **Playwright `browser` MCP** | `browser` | `artex-playwright-mcp:pinned` | `http://playwright-mcp:8931/mcp` *(internal, `artex-edge-net`)* |
+| **ScopeSentry Web UI & MCP** | `scopesentry` | `autumn27/scopesentry` *(pin via `.env`)* | http://127.0.0.1:8082 · `http://scope-sentry:8082/mcp` *(internal)* |
+| **ScopeSentry MongoDB / Redis** | `scopesentry` | `mongo:7.0.28` / `redis:7.0.11` (digest-pinned) | internal (`scopesentry-data-net`, `internal: true`) |
+| **ScopeSentry Scan Worker** | `scan` *(optional)* | `autumn27/scopesentry-scan` *(pin via `.env`)* | internal (`scopesentry-data-net`, `internal: true`) |
 | **Isolated Lab Target** | `lab` *(optional)* | `nginx:1.27-alpine` | `http://artex-lab-target/` *(internal only, zero egress)* |
 
 All host ports bind to `127.0.0.1` by default (`ARTEX_BIND_ADDR`).

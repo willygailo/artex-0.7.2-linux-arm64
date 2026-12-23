@@ -403,6 +403,38 @@ AND NOT EXISTS(SELECT 1 FROM finding_traffic_bindings b WHERE b.snapshot_id=s.id
 	})
 }
 
+// VerifyAll walks content-addressed evidence blobs under s.Dir/blobs and verifies
+// each file's SHA-256 digest matches its filename without mutating any data.
+func (s *Store) VerifyAll(ctx context.Context) (checked, mismatches int, err error) {
+	blobsRoot := filepath.Join(s.Dir, "blobs")
+	walkErr := filepath.WalkDir(blobsRoot, func(path string, entry fs.DirEntry, werr error) error {
+		if os.IsNotExist(werr) {
+			return nil
+		}
+		if werr != nil {
+			return werr
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".bin") {
+			return nil
+		}
+		expected := strings.TrimSuffix(entry.Name(), ".bin")
+		info, ierr := entry.Info()
+		if ierr != nil {
+			return ierr
+		}
+		checked++
+		if verr := verifyFile(path, expected, info.Size()); verr != nil {
+			mismatches++
+			log.Printf("[evidence] integrity mismatch for %s: %v", expected, verr)
+		}
+		return nil
+	})
+	return checked, mismatches, walkErr
+}
+
 func (s *Store) RunGC(ctx context.Context) {
 	timer := time.NewTicker(time.Hour)
 	defer timer.Stop()

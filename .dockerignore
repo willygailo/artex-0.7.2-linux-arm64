@@ -22,3 +22,8 @@ wordlists/.cache
 wordlists/upstream
 wordlists/seclists
 Memory-Research-Autumn
+docs
+archive
+web
+source-artex/web/tsconfig.tsbuildinfo
+*.md

@@ -31,7 +31,7 @@ type HardeningDomainScore struct {
 	Recommendation string `json:"recommendation"`
 }
 
-// HardeningScorecard aggregates the 8-domain baseline score.
+// HardeningScorecard aggregates the 10-domain enterprise baseline score.
 type HardeningScorecard struct {
 	Score   int                    `json:"score"`
 	Domains []HardeningDomainScore `json:"domains"`
@@ -107,7 +107,7 @@ func matchesDomain(f *db.DBFinding, keys []string) bool {
 }
 
 // BuildHardeningScorecard computes a deterministic 0–100 hardening baseline score
-// across 8 core enterprise domains from verified/confirmed findings.
+// across the 10 core enterprise domains defined in hardeningDomains from verified/confirmed findings.
 func BuildHardeningScorecard(fs []*db.DBFinding) HardeningScorecard {
 	domains := make([]HardeningDomainScore, 0, len(hardeningDomains))
 	score := 100
@@ -179,9 +179,15 @@ func effectiveProofHash(f *db.DBFinding) string {
 	return f.ProofHash
 }
 
-// ComputeTaskReportCounts builds summary counts and proof quality metrics.
+// ComputeTaskReportCounts builds summary counts and proof quality metrics using time.Now().
 // Weak-proof items are counted under UnverifiedLeads & WeakProof rather than inflating confirmed C/H/M/L totals.
 func ComputeTaskReportCounts(fs []*db.DBFinding) db.TaskReportCounts {
+	return ComputeTaskReportCountsAt(fs, time.Now())
+}
+
+// ComputeTaskReportCountsAt builds summary counts and proof quality metrics
+// evaluated against a caller-supplied timestamp for deterministic SLA checks.
+func ComputeTaskReportCountsAt(fs []*db.DBFinding, now time.Time) db.TaskReportCounts {
 	var c db.TaskReportCounts
 	for _, f := range fs {
 		g := effectiveProofGrade(f)
@@ -205,7 +211,7 @@ func ComputeTaskReportCounts(fs []*db.DBFinding) db.TaskReportCounts {
 		if f.ZeroDayRisk {
 			c.ZeroDayCount++
 		}
-		if f.SLADueAt != nil && f.SLADueAt.Before(time.Now()) && f.Status != db.FindingFixed && f.Status != db.FindingResolved && f.Status != db.FindingFalsePositive && f.Status != db.FindingIgnored && f.Status != db.FindingDuplicate && f.Status != db.FindingRiskAccepted {
+		if f.SLADueAt != nil && f.SLADueAt.Before(now) && f.Status != db.FindingFixed && f.Status != db.FindingResolved && f.Status != db.FindingFalsePositive && f.Status != db.FindingIgnored && f.Status != db.FindingDuplicate && f.Status != db.FindingRiskAccepted {
 			c.SLAOverdueCount++
 		}
 		switch strings.ToUpper(strings.TrimSpace(f.AutumnPriorityTier)) {
@@ -241,7 +247,7 @@ func splitFindingsByProof(fs []*db.DBFinding) (verified, weak []*db.DBFinding) {
 	return verified, weak
 }
 
-// HardeningChecklistMarkdown renders the 8-domain hardening scorecard as Markdown.
+// HardeningChecklistMarkdown renders the 10-domain hardening scorecard as Markdown.
 func HardeningChecklistMarkdown(sc HardeningScorecard) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# ARTEX Hardening Baseline Checklist (Score: %d/100)\n\n", sc.Score)

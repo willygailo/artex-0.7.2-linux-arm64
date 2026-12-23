@@ -42,23 +42,41 @@ func TestRedactSecretsMasksHighConfidenceCredentials(t *testing.T) {
 		"9876543210secretval",
 		"my_real_secret_key_99",
 		"MIIEowIBAAKCAQEA",
+		"AKIA",
+		"MPLE",
+		"ghp_",
+		"mnop",
+		"eyJhbGciOi",
+		"sR8U",
+		"supersec",
+		"1234",
+		"AIza",
 	} {
 		if strings.Contains(got, leaked) {
-			t.Fatalf("secret leaked in redacted output: %q\n%s", leaked, got)
+			t.Fatalf("secret or edge fragment leaked in redacted output: %q\n%s", leaked, got)
 		}
 	}
 	if !strings.Contains(got, "[REDACTED_PRIVATE_KEY]") {
 		t.Fatalf("expected private key placeholder in %s", got)
+	}
+	if !strings.Contains(got, "[REDACTED_JWT]") {
+		t.Fatalf("expected JWT placeholder in %s", got)
 	}
 	if !strings.Contains(got, "normal_id=42 host=app.example.com") {
 		t.Fatalf("non-secret text altered: %s", got)
 	}
 }
 
-func TestRedactSecretsCanBeDisabledByEnv(t *testing.T) {
+func TestRedactSecretsCanBeDisabledByEnvUnlessStrict(t *testing.T) {
+	t.Setenv("ARTEX_STRICT_SECURITY", "")
 	t.Setenv("ARTEX_REDACT_SECRETS", "0")
 	in := "aws=AKIAIOSFODNN7EXAMPLE"
 	if got := RedactSecrets(in); got != in {
 		t.Fatalf("expected unchanged text when disabled, got %q", got)
+	}
+
+	t.Setenv("ARTEX_STRICT_SECURITY", "1")
+	if got := RedactSecrets(in); got != "aws=[REDACTED]" {
+		t.Fatalf("expected ARTEX_STRICT_SECURITY to enforce redaction, got %q", got)
 	}
 }

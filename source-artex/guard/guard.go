@@ -10,6 +10,8 @@ package guard
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"log"
 	"regexp"
 	"sync"
 	"time"
@@ -31,9 +33,18 @@ type AuditEntry struct {
 type Guard struct {
 	mu          sync.Mutex
 	audit       []AuditEntry
+	auditSink   io.Writer      // optional durable JSONL writer
 	attrib      map[string]int // failure attribution counts (Observer / G5)
 	reg         *hook.Registry
 	interceptor *intercept.Interceptor // optional; nil disables user-configured rules
+}
+
+// SetAuditSink attaches an optional writer that receives one redacted JSONL line
+// per audit decision so governance records survive container restarts.
+func (g *Guard) SetAuditSink(w io.Writer) {
+	g.mu.Lock()
+	g.auditSink = w
+	g.mu.Unlock()
 }
 
 // New creates a Guard without user-configured intercept rules (used for pentest
@@ -74,8 +85,11 @@ func (g *Guard) preToolUse(ctx context.Context, ev hook.Event) hook.Result {
 		_ = json.Unmarshal(ev.Input, &in)
 		cmd = in.Text
 	}
-	g.record(ev.ToolName, "allow", "", cmd)
-	return g.applyIntercept(ctx, ev)
+	res := g.applyIntercept(ctx, ev)
+	if res.Decision != "block" {
+		g.record(ev.ToolName, "allow", "", cmd)
+	}
+	return res
 }
 
 // applyIntercept evaluates user-configured intercept rules against the tool call.
@@ -179,11 +193,26 @@ func (g *Guard) block(tool, reason, cmd string) hook.Result {
 }
 
 func (g *Guard) record(tool, action, reason, cmd string) {
+	entry := AuditEntry{
+		TS:      time.Now().Unix(),
+		Tool:    tool,
+		Action:  action,
+		Reason:  RedactSecrets(reason),
+		Command: RedactSecrets(cmd),
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.audit = append(g.audit, AuditEntry{TS: time.Now().Unix(), Tool: tool, Action: action, Reason: reason, Command: cmd})
+	g.audit = append(g.audit, entry)
 	if len(g.audit) > 2000 {
 		g.audit = g.audit[len(g.audit)-2000:]
+	}
+	if g.auditSink != nil {
+		if b, err := json.Marshal(entry); err == nil {
+			b = append(b, '\n')
+			if _, werr := g.auditSink.Write(b); werr != nil {
+				log.Printf("[guard] audit sink write failed: %v", werr)
+			}
+		}
 	}
 }
 

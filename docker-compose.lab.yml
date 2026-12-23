@@ -11,5 +11,6 @@
 services:
   artex:
     networks:
-      - artex-net
+      - artex-edge-net
+      - artex-db-net
       - artex-lab-internal

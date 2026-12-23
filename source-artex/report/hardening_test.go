@@ -98,3 +98,40 @@ func TestHardeningScorecardAndProofFirstReports(t *testing.T) {
 		t.Fatal("SingleFindingMarkdown missing PoC / hardening sections")
 	}
 }
+
+func TestComputeTaskReportCountsAtDeterministicSLA(t *testing.T) {
+	base := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	dueBefore := base.Add(-1 * time.Hour)
+	dueAfter := base.Add(1 * time.Hour)
+	fs := []*db.DBFinding{
+		{
+			ID: 1, Severity: "high", VerificationState: "confirmed", Status: "open",
+			PoCObserved: "HTTP/2 200 OK — verified missing security header on /login",
+			SLADueAt:    &dueBefore,
+			TrafficBindings: []db.FindingTrafficBinding{
+				{ID: 1, Role: "proof", Snapshot: db.TrafficEvidenceSnapshot{ReqHash: "a", RespHash: "b"}},
+			},
+		},
+		{
+			ID: 2, Severity: "medium", VerificationState: "confirmed", Status: db.FindingFixed,
+			PoCObserved: "HTTP/2 200 OK — verified header remediated during retest",
+			SLADueAt:    &dueBefore,
+			TrafficBindings: []db.FindingTrafficBinding{
+				{ID: 2, Role: "proof", Snapshot: db.TrafficEvidenceSnapshot{ReqHash: "c", RespHash: "d"}},
+			},
+		},
+		{
+			ID: 3, Severity: "low", VerificationState: "confirmed", Status: "open",
+			PoCObserved: "HTTP/2 200 OK — verified low severity config drift item",
+			SLADueAt:    &dueAfter,
+			TrafficBindings: []db.FindingTrafficBinding{
+				{ID: 3, Role: "proof", Snapshot: db.TrafficEvidenceSnapshot{ReqHash: "e", RespHash: "f"}},
+			},
+		},
+	}
+
+	c := ComputeTaskReportCountsAt(fs, base)
+	if c.Total != 3 || c.SLAOverdueCount != 1 {
+		t.Fatalf("expected total=3 sla_overdue=1, got %+v", c)
+	}
+}

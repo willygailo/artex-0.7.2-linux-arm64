@@ -264,5 +264,7 @@ ENV HOME=/home/artex \
 USER 10001:10001
 VOLUME ["/app/data", "/app/keys"]
 EXPOSE 8787 8788
+HEALTHCHECK --interval=30s --timeout=5s --start-period=25s --retries=3 \
+  CMD curl -fsS --max-time 3 http://127.0.0.1:8787/ >/dev/null || exit 1
 ENTRYPOINT ["/app/start.sh"]
 CMD ["-addr", ":8787", "-proxy", ":8788"]

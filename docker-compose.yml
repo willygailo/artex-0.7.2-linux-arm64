@@ -24,12 +24,17 @@ x-logging: &default-logging
     max-file: "3"
 
 networks:
-  artex-net:
-    name: artex-net
+  artex-edge-net:
+    name: artex-edge-net
     driver: bridge
-  scopesentry-internal:
-    name: scopesentry-internal
+  artex-db-net:
+    name: artex-db-net
     driver: bridge
+    internal: true
+  scopesentry-data-net:
+    name: scopesentry-data-net
+    driver: bridge
+    internal: true
   artex-lab-internal:
     name: artex-lab-internal
     driver: bridge
@@ -37,9 +42,20 @@ networks:
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     container_name: artex-postgres
     mem_limit: ${POSTGRES_MEM_LIMIT:-1024m}
+    pids_limit: 256
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-artex}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Please set POSTGRES_PASSWORD in .env}
@@ -62,14 +78,20 @@ services:
       timeout: 3s
       retries: 10
     networks:
-      - artex-net
+      - artex-db-net
     logging: *default-logging
     restart: unless-stopped
 
   artex:
     image: artex-unified:${ARTEX_VERSION:-0.3.15-unified}
     container_name: artex
+    user: "10001:10001"
+    read_only: true
     mem_limit: ${ARTEX_MEM_LIMIT:-2048m}
+    pids_limit: 512
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+      - /home/artex:size=64m,uid=10001,gid=10001
     build:
       context: .
       dockerfile: ${ARTEX_DOCKERFILE:-source-artex/Dockerfile}
@@ -77,7 +99,7 @@ services:
         ARTEX_VERSION: ${ARTEX_VERSION:-0.3.15-unified}
         INSTALL_ORIGIN_IP_TOOLS: ${INSTALL_ORIGIN_IP_TOOLS:-0}
         INCLUDE_BBOT: ${INCLUDE_BBOT:-0}
-        REQUIRE_TOOL_SHA256: ${REQUIRE_TOOL_SHA256:-0}
+        REQUIRE_TOOL_SHA256: ${REQUIRE_TOOL_SHA256:-1}
         INSTALL_SKILL_TOOLS: ${INSTALL_SKILL_TOOLS:-0}
         GITLEAKS_SHA256: ${GITLEAKS_SHA256:-}
         TRUFFLEHOG_SHA256: ${TRUFFLEHOG_SHA256:-}
@@ -94,6 +116,8 @@ services:
         GRYPE_SHA256: ${GRYPE_SHA256:-}
     security_opt:
       - "no-new-privileges:true"
+    cap_drop:
+      - ALL
     depends_on:
       postgres:
         condition: service_healthy
@@ -103,7 +127,9 @@ services:
       ARTEX_PG_USER: ${POSTGRES_USER:-artex}
       ARTEX_PG_PASSWORD: ${POSTGRES_PASSWORD:?Please set POSTGRES_PASSWORD in .env}
       ARTEX_PG_DBNAME: ${POSTGRES_DB:-artex}
-      ARTEX_PG_SSLMODE: disable
+      ARTEX_PG_SSLMODE: ${ARTEX_PG_SSLMODE:-disable}
+      ARTEX_STRICT_SECURITY: ${ARTEX_STRICT_SECURITY:-1}
+      ARTEX_AUDIT_LOG_PATH: ${ARTEX_AUDIT_LOG_PATH:-/app/data/audit.jsonl}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ARTEX_LLM_PROVIDER: ${ARTEX_LLM_PROVIDER:-}
@@ -142,19 +168,30 @@ services:
       retries: 5
       start_period: 25s
     networks:
-      - artex-net
+      - artex-edge-net
+      - artex-db-net
     logging: *default-logging
     restart: unless-stopped
 
   playwright-mcp:
     profiles: ["browser"]
-    image: artex-playwright-mcp:latest
+    image: artex-playwright-mcp:${PLAYWRIGHT_MCP_TAG:-pinned}
     container_name: artex-playwright-mcp
+    user: "10002:10002"
+    read_only: true
+    pids_limit: 512
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+      - /home/pwuser:size=128m,uid=10002,gid=10002
     build:
       context: .
       dockerfile: Dockerfile.playwright-mcp
+      args:
+        PLAYWRIGHT_MCP_SPEC: ${PLAYWRIGHT_MCP_SPEC:-@playwright/mcp}
     security_opt:
       - "no-new-privileges:true"
+    cap_drop:
+      - ALL
     init: true
     mem_limit: 1536m
     shm_size: 256m
@@ -165,17 +202,28 @@ services:
       retries: 5
       start_period: 20s
     networks:
-      - artex-net
+      - artex-edge-net
     logging: *default-logging
     restart: unless-stopped
 
   scopesentry-mongodb:
     profiles: ["scopesentry"]
-    image: mongo:7.0.28
+    image: mongo:7.0.28@sha256:4510cf3d7050003e958745adb25d2deb3fb907430716162d9cc1a92eda2a6047
     container_name: scopesentry-mongodb
     restart: unless-stopped
     command: ["mongod", "--wiredTigerCacheSizeGB", "0.25"]
     mem_limit: 512m
+    pids_limit: 256
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME:-admin}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:?Please set MONGO_INITDB_ROOT_PASSWORD in .env}
@@ -187,35 +235,54 @@ services:
       timeout: 5s
       retries: 10
     networks:
-      - scopesentry-internal
+      - scopesentry-data-net
     logging: *default-logging
 
   scopesentry-redis:
     profiles: ["scopesentry"]
-    image: redis:7.0.11
+    image: redis:7.0.11@sha256:1008c73f08e9f913868e2fa2e843212b62ea5bf3c66435d87bc7a6207bc0f1b4
     container_name: scopesentry-redis
     restart: unless-stopped
     mem_limit: 128m
-    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?Please set REDIS_PASSWORD in .env}", "--maxmemory", "64mb", "--maxmemory-policy", "noeviction"]
+    pids_limit: 128
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
+    # Feed requirepass over stdin so the password never appears in process argv.
+    command:
+      - sh
+      - -c
+      - "printf 'maxmemory 64mb\nmaxmemory-policy noeviction\nrequirepass %s\n' \"$$REDIS_PASSWORD\" | exec redis-server -"
     volumes:
       - ./data/scopesentry/redis:/data
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$REDIS_PASSWORD\" ping | grep -q PONG"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 5
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Please set REDIS_PASSWORD in .env}
     networks:
-      - scopesentry-internal
+      - scopesentry-data-net
     logging: *default-logging
 
   scope-sentry:
     profiles: ["scopesentry"]
-    image: autumn27/scopesentry:latest
+    # Pin an explicit version tag or @sha256 digest in .env (SCOPESENTRY_IMAGE) for production.
+    image: ${SCOPESENTRY_IMAGE:-autumn27/scopesentry:latest}
     container_name: scope-sentry
     restart: unless-stopped
     mem_limit: 384m
+    pids_limit: 256
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
     ports:
       - "${ARTEX_BIND_ADDR:-127.0.0.1}:8082:8082"
     environment:
@@ -244,18 +311,24 @@ services:
       - ./data/scopesentry/images:/opt/ScopeSentry/images
       - ./data/scopesentry/uploads:/opt/ScopeSentry/uploads
     networks:
-      scopesentry-internal:
-      artex-net:
+      scopesentry-data-net:
+      artex-edge-net:
         aliases:
           - scope-sentry
     logging: *default-logging
 
   scopesentry-scan:
     profiles: ["scan"]
-    image: autumn27/scopesentry-scan:latest
+    # Pin an explicit version tag or @sha256 digest in .env (SCOPESENTRY_SCAN_IMAGE) for production.
+    image: ${SCOPESENTRY_SCAN_IMAGE:-autumn27/scopesentry-scan:latest}
     container_name: scopesentry-scan
     restart: unless-stopped
     mem_limit: 1024m
+    pids_limit: 512
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
     ulimits:
       core:
         soft: 0
@@ -280,7 +353,7 @@ services:
       - ./data/scopesentry/scan-ext:/apps/ext
       - ./data/scopesentry/scan-plugin:/apps/plugin
     networks:
-      - scopesentry-internal
+      - scopesentry-data-net
     logging: *default-logging
 
   # Optional isolated local lab target for authorized end-to-end Swarm smoke tests.
@@ -288,10 +361,20 @@ services:
   # Start with: docker compose --profile lab up -d
   artex-lab-target:
     profiles: ["lab"]
-    image: nginx:1.27-alpine
+    image: ${LAB_TARGET_IMAGE:-nginx:1.27-alpine}
     container_name: artex-lab-target
     restart: unless-stopped
     mem_limit: 64m
+    pids_limit: 64
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - NET_BIND_SERVICE
+      - SETGID
+      - SETUID
     networks:
       - artex-lab-internal
     logging: *default-logging

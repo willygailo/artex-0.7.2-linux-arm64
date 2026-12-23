@@ -14,7 +14,7 @@ warn() { printf '\033[1;33m[WARN]\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31m[FAIL]\033[0m %s\n' "$*" >&2; errors=$((errors + 1)); }
 
 echo "=== 1. Shell script syntax (bash -n / sh -n) ==="
-for s in scripts/ops.sh scripts/setup-env.sh scripts/install.sh scripts/swarm-smoke.sh wordlists/fetch-seclists.sh scripts/validate.sh scripts/stage-tools.sh; do
+for s in scripts/ops.sh scripts/setup-env.sh scripts/install.sh scripts/swarm-smoke.sh wordlists/fetch-seclists.sh scripts/validate.sh scripts/stage-tools.sh scripts/fix-permissions.sh scripts/backup.sh; do
   if bash -n "$s"; then
     pass "bash -n $s"
   else
@@ -212,6 +212,44 @@ if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; 
   fi
 else
   warn "docker compose not available; skipped Compose syntax validation"
+fi
+
+echo
+echo "=== 7. Go static check & optional container linting ==="
+if command -v go >/dev/null 2>&1; then
+  if (cd source-artex && go vet ./...); then
+    pass "go vet ./..."
+  else
+    fail "go vet ./... failed"
+  fi
+else
+  warn "go not available; skipped go vet"
+fi
+
+if grep -nE '^\s*image:.*:latest\s*$' docker-compose.yml >/dev/null 2>&1; then
+  warn "Hardcoded :latest image tags found in docker-compose.yml"
+else
+  pass "No hardcoded :latest image tags in docker-compose.yml"
+fi
+
+if command -v hadolint >/dev/null 2>&1; then
+  if hadolint --failure-threshold error Dockerfile.playwright-mcp; then
+    pass "hadolint Dockerfile.playwright-mcp (no errors)"
+  else
+    warn "hadolint reported errors on Dockerfile.playwright-mcp"
+  fi
+else
+  warn "hadolint not available; skipped Dockerfile lint"
+fi
+
+if command -v trivy >/dev/null 2>&1; then
+  if trivy config --quiet --severity HIGH,CRITICAL docker-compose.yml; then
+    pass "trivy config docker-compose.yml"
+  else
+    warn "trivy config reported findings on docker-compose.yml"
+  fi
+else
+  warn "trivy not available; skipped IaC config scan"
 fi
 
 echo
