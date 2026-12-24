@@ -1,0 +1,35 @@
+name: Bug Report
+description: Report a bug or misconfiguration in ARTEX Unified
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please redact all secrets (`.env`, API keys, `jwt.key`, tokens, target credentials) before submitting.
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: Clear summary of what went wrong.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to Reproduce
+      description: Commands, Compose profiles, or UI steps that trigger the issue.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: "e.g. Linux amd64/arm64, Docker Compose version, ARTEX version"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted Logs / Output
+      render: text

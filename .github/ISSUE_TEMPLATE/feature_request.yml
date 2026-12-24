@@ -1,0 +1,24 @@
+name: Feature Request
+description: Suggest an authorized, defensive, or platform improvement for ARTEX Unified
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What capability or improvement would you like?
+    validations:
+      required: true
+  - type: textarea
+    id: use-case
+    attributes:
+      label: Authorized Use Case
+      description: How does this improve authorized assessment, hardening, detection, or self-hosted operations?
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Implementation Notes / Alternatives
+      description: Optional design ideas, affected packages, or references.
