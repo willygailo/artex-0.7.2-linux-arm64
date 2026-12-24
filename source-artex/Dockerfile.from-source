@@ -32,7 +32,7 @@ ARG TARGETARCH
 ENV CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" GOBIN=/tools/bin GOTOOLCHAIN=auto
 RUN --mount=type=bind,source=deploy/tool-pins.env,target=/tmp/tool-pins.env,ro \
     set -eux; \
-    apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*; \
+    apt-get update && apt-get install -y --no-install-recommends git ca-certificates gcc g++ libc6-dev && rm -rf /var/lib/apt/lists/*; \
     mkdir -p /tools/bin /tools/opt; \
     # Load pinned commit SHAs & versions
     . /tmp/tool-pins.env; \
@@ -57,7 +57,6 @@ RUN --mount=type=bind,source=deploy/tool-pins.env,target=/tmp/tool-pins.env,ro \
       "github.com/tomnomnom/assetfinder@v0.1.1" \
       "github.com/jaeles-project/gospider@v1.1.6" \
       "github.com/hakluke/hakrawler@v0.0.0-20260805040537-52a16fe61bd1" \
-      "github.com/BishopFox/jsluice/cmd/jsluice@v0.0.0-20240110145140-0ddfab153e06" \
       "github.com/tomnomnom/qsreplace@v0.0.3" \
       "github.com/tomnomnom/unfurl@v0.4.3" \
       "github.com/tomnomnom/anew@v0.1.1" \
@@ -68,6 +67,8 @@ RUN --mount=type=bind,source=deploy/tool-pins.env,target=/tmp/tool-pins.env,ro \
       "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"; do \
       go install -ldflags "-s -w" "$spec"; \
     done; \
+    # jsluice uses smacker/go-tree-sitter (CGO bindings); build natively against Bookworm glibc.
+    CGO_ENABLED=1 go install -ldflags "-s -w" "github.com/BishopFox/jsluice/cmd/jsluice@v0.0.0-20240110145140-0ddfab153e06"; \
     if [ -d "/go/bin/${TARGETOS}_${TARGETARCH}" ]; then \
       mv "/go/bin/${TARGETOS}_${TARGETARCH}/"* /tools/bin/; \
     fi; \
