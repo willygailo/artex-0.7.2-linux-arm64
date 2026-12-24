@@ -498,6 +498,6 @@ Custom Docker Stack · Skills & Prompt Library · Authorized Security Testing
 [![Releases](https://img.shields.io/badge/Releases-artex--0.7.2--linux--arm64-0969DA?style=for-the-badge&logo=github)](https://github.com/willygailo/artex-0.7.2-linux-arm64/releases)
 [![Issues](https://img.shields.io/badge/Issues-Report%20Bug-D73A4A?style=for-the-badge&logo=github)](https://github.com/willygailo/artex-0.7.2-linux-arm64/issues)
 
-[GitHub](https://github.com/willygailo) · [Facebook](https://web.facebook.com/https.willy.jr.carnasa.gailo2026.2027) · [MAINTAINER.md](MAINTAINER.md)
+[GitHub](https://github.com/willygailo) · [Facebook](https://web.facebook.com/https.willy.jr.carnasa.gailo2026.2027) · [MAINTAINER.md](MAINTAINER.md) · [CONTRIBUTORS.md](CONTRIBUTORS.md) · [CONTRIBUTING.md](CONTRIBUTING.md)
 
 </div>
