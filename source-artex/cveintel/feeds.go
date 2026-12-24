@@ -158,7 +158,16 @@ func NewService(pg *db.DB, cfg Config) *Service {
 	}
 	client := cfg.HTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: 15 * time.Second}
+		tr := http.DefaultTransport.(*http.Transport).Clone()
+		for _, envKey := range []string{"ARTEX_LLM_PROXY", "HTTPS_PROXY", "https_proxy"} {
+			if raw := strings.TrimSpace(os.Getenv(envKey)); raw != "" {
+				if u, err := url.Parse(raw); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+					tr.Proxy = http.ProxyURL(u)
+					break
+				}
+			}
+		}
+		client = &http.Client{Timeout: 15 * time.Second, Transport: tr}
 	}
 	nvdStep := 6 * time.Second
 	if cfg.NVDAPIKey != "" {

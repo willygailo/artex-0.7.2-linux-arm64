@@ -84,17 +84,15 @@ func run() int {
 	}
 
 	if auditPath := strings.TrimSpace(os.Getenv("ARTEX_AUDIT_LOG_PATH")); auditPath != "" {
-		if err := os.MkdirAll(filepath.Dir(auditPath), 0o750); err != nil {
-			log.Printf("[guard] warning: cannot create audit log dir for %s: %v", auditPath, err)
-		} else if af, err := os.OpenFile(auditPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err != nil {
-			log.Printf("[guard] warning: cannot open audit log %s: %v", auditPath, err)
+		if aw, err := guard.NewRotatingAuditWriter(auditPath, 25*1024*1024, 5); err != nil {
+			log.Printf("[guard] warning: cannot open rotating audit log %s: %v", auditPath, err)
 		} else {
 			defer func() {
 				guard.SetDefaultAuditSink(nil)
-				_ = af.Close()
+				_ = aw.Close()
 			}()
-			guard.SetDefaultAuditSink(af)
-			log.Printf("[guard] durable JSONL audit sink enabled: %s", auditPath)
+			guard.SetDefaultAuditSink(aw)
+			log.Printf("[guard] durable rotating JSONL audit sink enabled: %s (max=25MiB, backups=5)", auditPath)
 		}
 	}
 

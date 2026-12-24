@@ -146,6 +146,8 @@ services:
       ARTEX_MIN_PASSWORD_LEN: ${ARTEX_MIN_PASSWORD_LEN:-12}
       ARTEX_JWT_TTL_HOURS: ${ARTEX_JWT_TTL_HOURS:-24}
       ARTEX_LOGIN_MAX_ATTEMPTS: ${ARTEX_LOGIN_MAX_ATTEMPTS:-5}
+      ARTEX_STRICT_RBAC: ${ARTEX_STRICT_RBAC:-0}
+      ARTEX_METRICS_ENABLED: ${ARTEX_METRICS_ENABLED:-0}
       ARTEX_AUDIT_LOG_PATH: ${ARTEX_AUDIT_LOG_PATH:-/app/data/audit.jsonl}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -397,6 +399,31 @@ services:
     networks:
       - artex-lab-internal
     logging: *default-logging
+
+  # Optional allowlist egress proxy for outbound CVE intel & LLM API calls.
+  # Start with: docker compose --profile egress up -d
+  # Set ARTEX_LLM_PROXY=http://egress-proxy:3128 in .env when enabled.
+  egress-proxy:
+    profiles: ["egress"]
+    image: ${EGRESS_PROXY_IMAGE:-ubuntu/squid:6.10-24.10_beta}
+    container_name: artex-egress-proxy
+    read_only: true
+    mem_limit: 256m
+    pids_limit: 128
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /var/spool/squid:size=32m,mode=1777
+      - /var/log/squid:size=32m,mode=1777
+      - /run:size=16m,mode=1777
+    volumes:
+      - ./deploy/egress/allowlist.conf:/etc/squid/squid.conf:ro
+    networks:
+      - artex-edge-net
+    logging: *default-logging
+    restart: unless-stopped
 
 volumes:
   artex_pgdata:

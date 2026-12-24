@@ -26,13 +26,15 @@ Deploy via image — no source checkout or extra sandbox images needed.
 - **State volume**: `scan_repo` persists findings to SQLite (`/app/.hermes/state`).
   Mount a writable volume: `-v gsc-state:/app/.hermes/state`.
 - **Sandbox (bwrap)**: `verify_finding` executes PoCs inside a bubblewrap sandbox
-  (mount/pid/net/user namespaces, empty env, read-only system tree). Requires two
-  container flags:
-  ```bash
-  --security-opt seccomp=unconfined --security-opt apparmor=unconfined
-  ```
-  Without them the kernel denies user namespaces and `verify_finding` returns
-  `status: "unavailable"` — meaning "PoC did not execute", NOT "no vulnerability found".
+  (mount/pid/net/user namespaces, empty env, read-only system tree).
+  > **Security Warning:** Do **NOT** pass `--security-opt seccomp=unconfined
+  > --security-opt apparmor=unconfined` on shared production hosts or the main
+  > ARTEX container. If running `verify_finding` locally in a dedicated,
+  > disposable lab container without `CAP_NET_ADMIN`/host mounts, apply a
+  > narrowly scoped custom seccomp/AppArmor profile permitting only unprivileged
+  > user namespaces, or rely on read-only static `scan_repo` + manual
+  > verification. Without user namespaces, `verify_finding` returns
+  > `status: "unavailable"` — meaning "PoC did not execute", NOT "no vulnerability found".
 
 `unavailable` = PoC **was not run**. Only `verified` / `not_reproducible` are
 findings on the code. Never use `GSC_ALLOW_HOST_POC=1` — that executes PoCs on the
@@ -50,7 +52,7 @@ loopback. The token travels over plain HTTP — never expose it to the network:
 ```bash
 IMAGE=ghcr.io/poliakarmai/gsc-scanner@sha256:d56381e83e300dcbca06ad17475d877a648a0f59263f45330da9d7d4c4c3bf05
 docker run --rm \
-  --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+  --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   -p 127.0.0.1:8001:8001 \
   -v /data/targets:/data:ro \
   -v gsc-state:/app/.hermes/state \

@@ -1,6 +1,8 @@
 package report
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -48,11 +50,12 @@ type sarifLocation struct {
 }
 
 type sarifResult struct {
-	RuleID     string          `json:"ruleId"`
-	Level      string          `json:"level"`
-	Message    sarifMessage    `json:"message"`
-	Locations  []sarifLocation `json:"locations,omitempty"`
-	Properties map[string]any  `json:"properties,omitempty"`
+	RuleID              string            `json:"ruleId"`
+	Level               string            `json:"level"`
+	Message             sarifMessage      `json:"message"`
+	Locations           []sarifLocation   `json:"locations,omitempty"`
+	PartialFingerprints map[string]string `json:"partialFingerprints,omitempty"`
+	Properties          map[string]any    `json:"properties,omitempty"`
 }
 
 type sarifMessage struct {
@@ -86,6 +89,13 @@ func defaultSecuritySeverity(f *db.DBFinding) string {
 	default:
 		return "0.0"
 	}
+}
+
+func locURI(locs []sarifLocation) string {
+	if len(locs) == 0 {
+		return ""
+	}
+	return locs[0].PhysicalLocation.ArtifactLocation.URI
 }
 
 // FindingsSARIF exports findings as SARIF 2.1.0 JSON with automatic secret redaction.
@@ -187,11 +197,21 @@ func FindingsSARIF(fs []*db.DBFinding, generatedAt time.Time) ([]byte, error) {
 		if f.FixedVersion != "" {
 			props["fixed_version"] = f.FixedVersion
 		}
+		fpSum := sha256.Sum256([]byte(strings.Join([]string{
+			ruleID,
+			strings.ToLower(strings.TrimSpace(title)),
+			strings.ToLower(strings.TrimSpace(f.Fingerprint)),
+			strings.ToLower(strings.TrimSpace(locURI(locs))),
+		}, "|")))
 		results = append(results, sarifResult{
-			RuleID:     ruleID,
-			Level:      sarifLevel(f.Severity),
-			Message:    sarifMessage{Text: text},
-			Locations:  locs,
+			RuleID:    ruleID,
+			Level:     sarifLevel(f.Severity),
+			Message:   sarifMessage{Text: text},
+			Locations: locs,
+			PartialFingerprints: map[string]string{
+				"artexFindingHash/v1":   hex.EncodeToString(fpSum[:]),
+				"primaryLocationLineHash": effectiveProofHash(f),
+			},
 			Properties: props,
 		})
 	}

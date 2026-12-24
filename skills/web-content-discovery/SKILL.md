@@ -1,6 +1,6 @@
 ---
 name: web-content-discovery
-description: "Invoke this skill for authorized, rate-limited web content discovery, virtual-host enumeration, backup/config exposure checks, archived URL collection, and parameter discovery using ffuf, feroxbuster, gobuster, katana, gau/waybackurls, arjun, and ARTEX's bundled wordlists (/opt/wordlists/ or /mnt/extra/wordlists/)."
+description: "Invoke this skill for authorized, rate-limited web content discovery, virtual-host enumeration, backup/config exposure checks, archived URL collection, and parameter discovery using ffuf, feroxbuster, gobuster, dirsearch, katana, gau/waybackurls, arjun, and ARTEX's bundled wordlists (/opt/wordlists/)."
 ---
 
 # web-content-discovery: tiered content, vhost & parameter discovery
@@ -23,9 +23,8 @@ strict rate limits and structured ingestion.
 4. **Rate control.** Always pass explicit `-rate` and `-t` flags consistent with
    the program budget and `ARTEX_NOISE_PROFILE`. Start small before widening.
 5. **Wordlist hygiene.** Never download unverified wordlists during a task. Use
-   only baked `/opt/wordlists/` (or `./wordlists/` locally), or SHA-256-verified
-   sets mounted read-only at `/mnt/extra/wordlists/` (generated offline via
-   `./wordlists/fetch-seclists.sh`).
+   only baked `/opt/wordlists/` (or `./wordlists/` locally), verified offline
+   via `./wordlists/fetch-seclists.sh`.
 
 ## Preflight check
 
@@ -33,7 +32,7 @@ strict rate limits and structured ingestion.
 for c in ffuf feroxbuster gobuster dirsearch katana gau waybackurls arjun paramspider jq; do
   command -v "$c" >/dev/null 2>&1 && echo "OK: $c" || echo "MISSING: $c"
 done
-ls -1 /opt/wordlists /mnt/extra/wordlists 2>/dev/null || true
+ls -1 /opt/wordlists ./wordlists 2>/dev/null || true
 ```
 
 ## Tiered discovery workflow
@@ -44,7 +43,7 @@ Keep all outputs inside a **relative** folder `disc-out/` in the intent CWD
 ```bash
 mkdir -p disc-out
 TARGET="https://example.com"
-WL="/opt/wordlists"   # use /mnt/extra/wordlists when --medium tier is mounted
+WL="/opt/wordlists"   # use ./wordlists when running outside the container
 ```
 
 ### 1. Fast passive URL collection (lowest noise)
@@ -101,10 +100,12 @@ headers/status, never dump secrets or private data):
 - `/.env`, `/.git/HEAD`, `/.svn/entries`, `/server-status`, `/swagger.json`,
   `/openapi.json`, `/api-docs`, `/actuator/health`, `/phpinfo.php`.
 
-If `feroxbuster` or `gobuster` is preferred for recursive/structured passes:
+If `feroxbuster`, `dirsearch`, or `gobuster` is installed for recursive/structured passes:
 ```bash
-feroxbuster -u "$TARGET" -w "$WL/common.txt" -d 1 --rate-limit 20 --threads 5 \
+command -v feroxbuster >/dev/null 2>&1 && feroxbuster -u "$TARGET" -w "$WL/common.txt" -d 1 --rate-limit 20 --threads 5 \
   --auto-tune --json -o disc-out/ferox.jsonl
+command -v dirsearch >/dev/null 2>&1 && dirsearch -u "$TARGET" -w "$WL/common.txt" -t 5 --max-rate=20 \
+  --format=json -o disc-out/dirsearch.json
 ```
 
 ### 4. Virtual-host (`Host:` header) discovery

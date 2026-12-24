@@ -9,13 +9,13 @@ Use this skill on **authorized** IaC repositories and configuration templates in
 
 ## Tool Availability Check
 ```sh
-for c in checkov trivy jq; do
+for c in checkov trivy hadolint conftest yq jq; do
   command -v "$c" >/dev/null 2>&1 && echo "[OK] $c" || echo "[MISSING] $c"
 done
 ```
 
 ## Workflow
-1. Run `checkov -d . --framework terraform,cloudformation,bicep,ansible` or `trivy config --format json .` when installed; fall back cleanly to structured manual review via `rg`.
+1. Run `checkov -d . --framework terraform,cloudformation,bicep,ansible` or `trivy config --format json .` when installed; also run optional `hadolint Dockerfile*`, `conftest test` (OPA policies), and `yq` queries for structured YAML checks. Fall back cleanly to structured manual review via `rg`.
 2. Review key cloud posture controls:
    - Network ingress (`0.0.0.0/0` / `::/0` on SSH/RDP/DB/management ports).
    - Storage & DB encryption-at-rest, TLS enforcement, public access blocks, backups, and versioning.

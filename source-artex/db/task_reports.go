@@ -46,6 +46,8 @@ type TaskReport struct {
 	MarkdownBody string `json:"markdown_body,omitempty"`
 	HTMLBody     string `json:"html_body,omitempty"`
 	SARIFBody    string `json:"sarif_body,omitempty"`
+	FindingsJSON string `json:"findings_json,omitempty"`
+	CSVBody      string `json:"csv_body,omitempty"`
 }
 
 // ValidTaskReportKind normalizes a snapshot kind.
@@ -79,12 +81,12 @@ func (d *DB) SaveTaskReport(r TaskReport) (*TaskReportSummary, error) {
 	var out TaskReportSummary
 	var rawOut []byte
 	err := d.QueryRow(`
-INSERT INTO task_reports(task_id, kind, title, task_status, include_unverified, counts_json, hardening_score, markdown_body, html_body, sarif_body)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+INSERT INTO task_reports(task_id, kind, title, task_status, include_unverified, counts_json, hardening_score, markdown_body, html_body, sarif_body, findings_json, csv_body)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 RETURNING id, task_id, kind, title, task_status, include_unverified, counts_json, hardening_score, created_at`,
 		r.TaskID, kind, strings.TrimSpace(r.Title), strings.TrimSpace(r.TaskStatus),
 		r.IncludeUnverified, string(countsRaw), r.HardeningScore,
-		r.MarkdownBody, r.HTMLBody, r.SARIFBody,
+		r.MarkdownBody, r.HTMLBody, r.SARIFBody, r.FindingsJSON, r.CSVBody,
 	).Scan(&out.ID, &out.TaskID, &out.Kind, &out.Title, &out.TaskStatus,
 		&out.IncludeUnverified, &rawOut, &out.HardeningScore, &out.CreatedAt)
 	if err != nil {
@@ -128,11 +130,11 @@ func (d *DB) GetTaskReport(taskID, reportID int64) (*TaskReport, error) {
 	var raw []byte
 	err := d.QueryRow(`
 SELECT id, task_id, kind, title, task_status, include_unverified, counts_json, hardening_score,
-       markdown_body, html_body, sarif_body, created_at
+       markdown_body, html_body, sarif_body, COALESCE(findings_json, ''), COALESCE(csv_body, ''), created_at
 FROM task_reports
 WHERE task_id = $1 AND id = $2`, taskID, reportID).Scan(
 		&r.ID, &r.TaskID, &r.Kind, &r.Title, &r.TaskStatus, &r.IncludeUnverified,
-		&raw, &r.HardeningScore, &r.MarkdownBody, &r.HTMLBody, &r.SARIFBody, &r.CreatedAt,
+		&raw, &r.HardeningScore, &r.MarkdownBody, &r.HTMLBody, &r.SARIFBody, &r.FindingsJSON, &r.CSVBody, &r.CreatedAt,
 	)
 	if err == sql.ErrNoRows {
 		return nil, nil

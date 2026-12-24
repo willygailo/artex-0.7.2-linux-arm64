@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -201,19 +202,186 @@ func loadOrCreateJWTKey(keyDir, dataDir string) ([]byte, error) {
 	return buf, nil
 }
 
+type authCtxKey int
+
+const authClaimsKey authCtxKey = 1
+
+type artexClaims struct {
+	jwt.RegisteredClaims
+	Role string `json:"role,omitempty"`
+	Ver  int    `json:"ver,omitempty"`
+}
+
+var (
+	sseTicketsMu sync.Mutex
+	sseTickets   = map[string]sseTicketEntry{}
+)
+
+type sseTicketEntry struct {
+	Role string
+	Sub  string
+	Exp  time.Time
+}
+
+func issueSSETicket(sub, role string) (string, error) {
+	buf := make([]byte, 24)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	tok := hex.EncodeToString(buf)
+	now := time.Now()
+	sseTicketsMu.Lock()
+	for k, v := range sseTickets {
+		if v.Exp.Before(now) {
+			delete(sseTickets, k)
+		}
+	}
+	sseTickets[tok] = sseTicketEntry{Role: role, Sub: sub, Exp: now.Add(60 * time.Second)}
+	sseTicketsMu.Unlock()
+	return tok, nil
+}
+
+func consumeSSETicket(tok string) (sseTicketEntry, bool) {
+	if tok == "" {
+		return sseTicketEntry{}, false
+	}
+	now := time.Now()
+	sseTicketsMu.Lock()
+	defer sseTicketsMu.Unlock()
+	e, ok := sseTickets[tok]
+	if !ok {
+		return sseTicketEntry{}, false
+	}
+	delete(sseTickets, tok) // single-use ticket
+	if e.Exp.Before(now) {
+		return sseTicketEntry{}, false
+	}
+	return e, true
+}
+
+func (s *Server) revokeTokenPersistent(jti string, exp time.Time) {
+	revokeToken(jti, exp)
+	if s != nil && s.m != nil && s.m.pg != nil {
+		_ = s.m.pg.RevokeJWT(jti, exp)
+	}
+}
+
+func (s *Server) isTokenRevokedPersistent(jti string) bool {
+	if isTokenRevoked(jti) {
+		return true
+	}
+	if s != nil && s.m != nil && s.m.pg != nil {
+		if rev, err := s.m.pg.IsJWTRevoked(jti); err == nil && rev {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) activeTokenVersion() int {
+	if s != nil && s.m != nil && s.m.pg != nil {
+		if v, err := s.m.pg.GetTokenVersion(); err == nil && v > 0 {
+			return v
+		}
+	}
+	return 1
+}
+
 // signJWT issues an HS256 token with a unique jti and configurable TTL (default 24h).
 func signJWT(key []byte) (string, error) {
+	return signJWTWithRole(key, "ARTEX", "admin", 1)
+}
+
+func signJWTWithRole(key []byte, sub, role string, ver int) (string, error) {
 	jtiBytes := make([]byte, 16)
 	if _, err := rand.Read(jtiBytes); err != nil {
 		return "", fmt.Errorf("generate jti: %w", err)
 	}
 	now := time.Now()
-	return jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{
-		ID:        hex.EncodeToString(jtiBytes),
-		Subject:   "ARTEX",
-		ExpiresAt: jwt.NewNumericDate(now.Add(configuredJWTTTL())),
-		IssuedAt:  jwt.NewNumericDate(now),
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, artexClaims{
+		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        hex.EncodeToString(jtiBytes),
+			Subject:   sub,
+			ExpiresAt: jwt.NewNumericDate(now.Add(configuredJWTTTL())),
+			IssuedAt:  jwt.NewNumericDate(now),
+		},
+		Role: role,
+		Ver:  ver,
 	}).SignedString(key)
+}
+
+func (s *Server) parseArtexClaims(tokenStr string) (*artexClaims, bool) {
+	claims := &artexClaims{}
+	t, err := jwt.ParseWithClaims(tokenStr, claims, func(t *jwt.Token) (any, error) {
+		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, fmt.Errorf("unexpected signing method")
+		}
+		return s.jwtKey, nil
+	})
+	if err != nil || !t.Valid {
+		return nil, false
+	}
+	if s.isTokenRevokedPersistent(claims.ID) {
+		return nil, false
+	}
+	curVer := s.activeTokenVersion()
+	if (claims.Ver == 0 && curVer > 1) || (claims.Ver > 0 && claims.Ver != curVer) {
+		return nil, false
+	}
+	if claims.Role == "" {
+		claims.Role = "admin"
+	}
+	return claims, true
+}
+
+func authRoleFromCtx(ctx context.Context) string {
+	if c, ok := ctx.Value(authClaimsKey).(*artexClaims); ok && c != nil && c.Role != "" {
+		return c.Role
+	}
+	return "admin"
+}
+
+func authActorFromCtx(ctx context.Context) string {
+	if c, ok := ctx.Value(authClaimsKey).(*artexClaims); ok && c != nil && c.Subject != "" {
+		return c.Subject
+	}
+	return "ARTEX"
+}
+
+func strictRBACEnabled() bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("ARTEX_STRICT_RBAC")))
+	return v == "1" || v == "true" || v == "on" || v == "yes"
+}
+
+func (s *Server) requireRole(h http.HandlerFunc, allowed ...string) http.HandlerFunc {
+	allowSet := make(map[string]bool, len(allowed))
+	for _, r := range allowed {
+		allowSet[r] = true
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		role := authRoleFromCtx(r.Context())
+		if !allowSet[role] {
+			writeErr(w, http.StatusForbidden, "insufficient role permissions for this action")
+			return
+		}
+		h(w, r)
+	}
+}
+
+// POST /api/auth/sse-ticket — exchanges a valid bearer/cookie session for a
+// single-use 60-second SSE ticket so EventSource URLs never carry 24h JWTs.
+func (s *Server) authSSETicket(w http.ResponseWriter, r *http.Request) {
+	claims, ok := s.parseArtexClaims(extractToken(r))
+	if !ok {
+		writeErr(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	ticket, err := issueSSETicket(claims.Subject, claims.Role)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to issue SSE ticket")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ticket": ticket, "expires_in": 60})
 }
 
 func parseJWTClaims(tokenStr string, key []byte) (*jwt.RegisteredClaims, bool) {
@@ -278,28 +446,44 @@ func (s *Server) requireAuth(h http.Handler) http.Handler {
 			h.ServeHTTP(w, r)
 			return
 		}
+		if isSSEPath(p) {
+			if ticket := r.URL.Query().Get("ticket"); ticket != "" {
+				if e, ok := consumeSSETicket(ticket); ok {
+					ctx := context.WithValue(r.Context(), authClaimsKey, &artexClaims{
+						RegisteredClaims: jwt.RegisteredClaims{Subject: e.Sub},
+						Role:             e.Role,
+					})
+					h.ServeHTTP(w, r.WithContext(ctx))
+					return
+				}
+				writeErr(w, 401, "Invalid or expired SSE ticket")
+				return
+			}
+		}
 		tok := extractTokenForRequest(r)
 		if tok == "" {
 			writeErr(w, 401, "Unauthorized")
 			return
 		}
-		if !verifyJWT(tok, s.jwtKey) {
+		claims, ok := s.parseArtexClaims(tok)
+		if !ok {
 			writeErr(w, 401, "Invalid or expired token")
 			return
 		}
-		h.ServeHTTP(w, r)
+		ctx := context.WithValue(r.Context(), authClaimsKey, claims)
+		h.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
-// POST /api/auth/logout — revokes the caller's JWT jti until expiry.
+// POST /api/auth/logout — revokes the caller's JWT jti persistently until expiry.
 func (s *Server) authLogout(w http.ResponseWriter, r *http.Request) {
 	tok := extractToken(r)
-	if claims, ok := parseJWTClaims(tok, s.jwtKey); ok {
+	if claims, ok := s.parseArtexClaims(tok); ok {
 		exp := time.Now().Add(configuredJWTTTL())
 		if claims.ExpiresAt != nil {
 			exp = claims.ExpiresAt.Time
 		}
-		revokeToken(claims.ID, exp)
+		s.revokeTokenPersistent(claims.ID, exp)
 	}
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
@@ -380,8 +564,13 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	if !verifyJWT(extractToken(r), s.jwtKey) {
+	claims, ok := s.parseArtexClaims(extractToken(r))
+	if !ok {
 		writeErr(w, 401, "Unauthorized")
+		return
+	}
+	if claims.Role != "admin" {
+		writeErr(w, 403, "Admin role required to change the platform password")
 		return
 	}
 	var req struct {
@@ -422,6 +611,8 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "Failed to save: "+err.Error())
 		return
 	}
+	// Bump token_version so all previously issued JWTs are immediately invalidated.
+	_, _ = pg.BumpTokenVersion()
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -447,6 +638,18 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Username != "ARTEX" {
+		if u, uerr := pg.GetApprovalUser(req.Username); uerr == nil && u != nil && !u.Disabled {
+			if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(req.Password)) == nil {
+				defaultLoginLimiter.reset(ip)
+				tok, err := signJWTWithRole(s.jwtKey, u.Username, u.Role, s.activeTokenVersion())
+				if err != nil {
+					writeErr(w, 500, "Failed to generate token")
+					return
+				}
+				writeJSON(w, 200, map[string]any{"token": tok, "role": u.Role, "username": u.Username})
+				return
+			}
+		}
 		defaultLoginLimiter.recordFailure(ip, now)
 		writeErr(w, 401, "Invalid username or password")
 		return
@@ -466,7 +669,7 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defaultLoginLimiter.reset(ip)
-	tok, err := signJWT(s.jwtKey)
+	tok, err := signJWTWithRole(s.jwtKey, "ARTEX", "admin", s.activeTokenVersion())
 	if err != nil {
 		writeErr(w, 500, "Failed to generate token")
 		return

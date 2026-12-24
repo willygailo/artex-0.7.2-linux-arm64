@@ -166,6 +166,9 @@ func Open(dsn string) (*DB, error) {
 		if err := d.ensureDefensiveBrainSchema(context.Background()); err != nil {
 			return fmt.Errorf("apply defensive brain schema: %w", err)
 		}
+		if err := d.EnsureAuthSchema(); err != nil {
+			return fmt.Errorf("apply auth/report schema: %w", err)
+		}
 		return nil
 	})
 	if err != nil {

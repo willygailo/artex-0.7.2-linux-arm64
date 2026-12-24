@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
+	"sort"
 	"strings"
 	"time"
 
@@ -36,13 +38,135 @@ type ChokePoint struct {
 	FindingRefs int    `json:"finding_refs"`
 }
 
+// AssetGroup aggregates observed assets by root domain, company, or subnet
+// (/24 IPv4, /64 IPv6) with per-layer posture counts for read-only topology triage.
+type AssetGroup struct {
+	Key         string         `json:"key"`
+	Kind        string         `json:"kind"` // root_domain | company | subnet | other
+	Label       string         `json:"label"`
+	AssetCount  int            `json:"asset_count"`
+	LayerCounts map[string]int `json:"layer_counts"`
+	Ports       []int          `json:"ports,omitempty"`
+	HighestSev  string         `json:"highest_severity,omitempty"`
+	RiskScore   int            `json:"risk_score"`
+}
+
 // TaskSurfaceSnapshot is returned by GET /api/tasks/{id}/surface.
 type TaskSurfaceSnapshot struct {
-	TaskID      int64           `json:"task_id"`
-	Layers      []LayerSummary  `json:"layers"`
-	DBPosture   []DBPostureItem `json:"db_posture"`
-	Links       []ExposureLink  `json:"exposure_links"`
-	ChokePoints []ChokePoint    `json:"choke_points"`
+	TaskID       int64           `json:"task_id"`
+	Layers       []LayerSummary  `json:"layers"`
+	DBPosture    []DBPostureItem `json:"db_posture"`
+	Links        []ExposureLink  `json:"exposure_links"`
+	ChokePoints  []ChokePoint    `json:"choke_points"`
+	Groups       []AssetGroup    `json:"groups,omitempty"`
+	EdgesByGroup map[string]int  `json:"edges_by_group,omitempty"`
+}
+
+func subnetKeyForIP(raw string) string {
+	ip := net.ParseIP(strings.TrimSpace(raw))
+	if ip == nil {
+		return ""
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return fmt.Sprintf("%d.%d.%d.0/24", v4[0], v4[1], v4[2])
+	}
+	mask := net.CIDRMask(64, 128)
+	return (&net.IPNet{IP: ip.Mask(mask), Mask: mask}).String()
+}
+
+// BuildAssetGroups deterministically groups observed assets and summarizes
+// layers, open ports, and risk severity without performing any probing.
+func BuildAssetGroups(assets []*db.Asset, findings []*db.DBFinding) ([]AssetGroup, map[string]int) {
+	type agg struct {
+		g     AssetGroup
+		ports map[int]bool
+		hi    int
+	}
+	byKey := map[string]*agg{}
+	ensure := func(kind, label string) *agg {
+		k := kind + ":" + label
+		if a, ok := byKey[k]; ok {
+			return a
+		}
+		x := &agg{
+			g:     AssetGroup{Key: k, Kind: kind, Label: guard.RedactSecrets(label), LayerCounts: map[string]int{}},
+			ports: map[int]bool{},
+		}
+		byKey[k] = x
+		return x
+	}
+	for _, a := range assets {
+		if a == nil {
+			continue
+		}
+		var groupKeys []*agg
+		if rd := strings.ToLower(strings.TrimSpace(a.RootDomain)); rd != "" {
+			groupKeys = append(groupKeys, ensure("root_domain", rd))
+		}
+		if a.CompanyID != nil && *a.CompanyID > 0 {
+			groupKeys = append(groupKeys, ensure("company", fmt.Sprintf("company-%d", *a.CompanyID)))
+		}
+		if sub := subnetKeyForIP(a.IP); sub != "" {
+			groupKeys = append(groupKeys, ensure("subnet", sub))
+		}
+		if len(groupKeys) == 0 {
+			groupKeys = append(groupKeys, ensure("other", "unclassified"))
+		}
+		ls := ClassifyAssetLayers(a)
+		for _, ag := range groupKeys {
+			ag.g.AssetCount++
+			for _, l := range ls {
+				ag.g.LayerCounts[l]++
+			}
+			if a.Port != nil && *a.Port > 0 {
+				ag.ports[*a.Port] = true
+			}
+		}
+	}
+	for _, f := range findings {
+		if f == nil {
+			continue
+		}
+		r := db.SeverityRank(f.Severity)
+		fl := ClassifyFindingLayer(f)
+		for _, ag := range byKey {
+			if ag.g.LayerCounts[fl] == 0 {
+				continue
+			}
+			if r > ag.hi {
+				ag.hi = r
+				ag.g.HighestSev = strings.ToLower(f.Severity)
+			}
+			ag.g.RiskScore += r * 10
+		}
+	}
+	groups := make([]AssetGroup, 0, len(byKey))
+	edges := make(map[string]int, len(byKey))
+	for k, ag := range byKey {
+		if ag.g.RiskScore > 100 {
+			ag.g.RiskScore = 100
+		}
+		if len(ag.ports) > 0 {
+			ps := make([]int, 0, len(ag.ports))
+			for p := range ag.ports {
+				ps = append(ps, p)
+			}
+			sort.Ints(ps)
+			if len(ps) > 32 {
+				ps = ps[:32]
+			}
+			ag.g.Ports = ps
+		}
+		edges[k] = max(0, len(ag.g.LayerCounts)-1)
+		groups = append(groups, ag.g)
+	}
+	sort.Slice(groups, func(i, j int) bool {
+		if groups[i].RiskScore != groups[j].RiskScore {
+			return groups[i].RiskScore > groups[j].RiskScore
+		}
+		return groups[i].Key < groups[j].Key
+	})
+	return groups, edges
 }
 
 // BuildExposureGraph constructs read-only cross-layer exposure links and choke points

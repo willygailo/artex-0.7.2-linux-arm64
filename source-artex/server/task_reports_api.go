@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -36,7 +37,9 @@ func (s *Server) generateTaskReportSnapshot(ctx context.Context, t *Task, kind, 
 	stage, err := os.MkdirTemp("", "artex-task-report-")
 	if err == nil {
 		defer os.RemoveAll(stage)
-		_ = s.evidenceStore().StageFindingsExport(ctx, fs, stage, false)
+		if serr := s.evidenceStore().StageFindingsExport(ctx, fs, stage, false); serr != nil {
+			log.Printf("[report] task=%d stage findings export warning: %v", taskID, serr)
+		}
 	}
 
 	title := strings.TrimSpace(customTitle)
@@ -72,6 +75,12 @@ func (s *Server) generateTaskReportSnapshot(ctx context.Context, t *Task, kind, 
 		htmlBody = report.FinalCVEReportHTML(fs, meta)
 	}
 	sarifBytes, _ := report.FindingsSARIF(fs, meta.GeneratedAt)
+	csvBytes := report.FindingsCSV(fs)
+	dtos := make([]FindingDTO, 0, len(fs))
+	for _, f := range fs {
+		dtos = append(dtos, findingFromDB(f, nil))
+	}
+	findingsJSONBytes, _ := json.Marshal(dtos)
 
 	return s.m.pg.SaveTaskReport(db.TaskReport{
 		TaskReportSummary: db.TaskReportSummary{
@@ -86,6 +95,8 @@ func (s *Server) generateTaskReportSnapshot(ctx context.Context, t *Task, kind, 
 		MarkdownBody: md,
 		HTMLBody:     htmlBody,
 		SARIFBody:    string(sarifBytes),
+		FindingsJSON: string(findingsJSONBytes),
+		CSVBody:      string(csvBytes),
 	})
 }
 
@@ -193,7 +204,17 @@ func (s *Server) taskReportDownload(w http.ResponseWriter, r *http.Request) {
 	case "sarif":
 		setDL("application/sarif+json; charset=utf-8", base+".sarif.json")
 		_, _ = io.WriteString(w, rep.SARIFBody)
-	case "json", "csv", "md-zip":
+	case "json", "csv":
+		if format == "csv" && strings.TrimSpace(rep.CSVBody) != "" {
+			setDL("text/csv; charset=utf-8", base+".csv")
+			_, _ = io.WriteString(w, rep.CSVBody)
+			return
+		}
+		if format == "json" && strings.TrimSpace(rep.FindingsJSON) != "" {
+			setDL("application/json; charset=utf-8", base+".json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"report": rep.TaskReportSummary, "findings": json.RawMessage(rep.FindingsJSON)})
+			return
+		}
 		fs, err := s.m.pg.ListFindingsForExport(db.FindingFilter{TaskID: t.ID}, nil)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
@@ -204,13 +225,17 @@ func (s *Server) taskReportDownload(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write(report.FindingsCSV(fs))
 			return
 		}
-		if format == "json" {
-			setDL("application/json; charset=utf-8", base+".json")
-			dtos := make([]FindingDTO, 0, len(fs))
-			for _, f := range fs {
-				dtos = append(dtos, findingFromDB(f, nil))
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"report": rep.TaskReportSummary, "findings": dtos})
+		setDL("application/json; charset=utf-8", base+".json")
+		dtos := make([]FindingDTO, 0, len(fs))
+		for _, f := range fs {
+			dtos = append(dtos, findingFromDB(f, nil))
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"report": rep.TaskReportSummary, "findings": dtos})
+		return
+	case "md-zip":
+		fs, err := s.m.pg.ListFindingsForExport(db.FindingFilter{TaskID: t.ID}, nil)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 		stage, err := os.MkdirTemp("", "artex-report-zip-")

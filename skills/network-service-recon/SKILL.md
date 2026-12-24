@@ -14,7 +14,7 @@ exposed infrastructure services on authorized hosts.
    hosts/CIDRs. Never scan third-party CDN/cloud-provider backend IPs outside
    scope unless permitted.
 2. **Docker sandbox & raw-socket limits.**
-   - `artex-worker` runs as unprivileged UID `10001` without raw-socket caps
+   - `artex` runs as unprivileged UID `10001` without raw-socket caps
      and behind `artex-egress-proxy`. Use **TCP connect scans (`nmap -sT`)**
      rather than SYN scans (`-sS`), and note that non-HTTP protocols do **not**
      traverse the `:8788` HTTP recording proxy.

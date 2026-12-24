@@ -706,6 +706,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/auth/login", s.authLogin)
 	mux.HandleFunc("POST /api/auth/logout", s.authLogout)
 	mux.HandleFunc("POST /api/auth/change-password", s.authChangePassword)
+	mux.HandleFunc("POST /api/auth/sse-ticket", s.authSSETicket)
 
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/stats", s.stats)
@@ -763,7 +764,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/tasks/{id}/reports/generate", s.taskReportGenerate)
 	mux.HandleFunc("GET /api/tasks/{id}/reports/{rid}/download", s.taskReportDownload)
 	mux.HandleFunc("GET /api/tasks/{id}/roe", s.taskRoEGet)
-	mux.HandleFunc("PUT /api/tasks/{id}/roe", s.taskRoEUpdate)
+	mux.HandleFunc("PUT /api/tasks/{id}/roe", s.requireRole(s.taskRoEUpdate, "admin", "approver"))
+	mux.HandleFunc("POST /api/tasks/{id}/roe/revoke", s.requireRole(s.taskRoERevoke, "admin", "approver"))
 	mux.HandleFunc("GET /api/tasks/{id}/surface", s.taskSurfaceGet)
 	mux.HandleFunc("POST /api/tasks/{id}/surface/rebuild", s.taskSurfaceRebuild)
 
@@ -999,7 +1001,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/intercept/pending", s.interceptListPending)
 	mux.HandleFunc("GET /api/intercept/pending/{id}", s.interceptGetOne)
-	mux.HandleFunc("POST /api/intercept/pending/{id}/decide", s.interceptDecide)
+	mux.HandleFunc("POST /api/intercept/pending/{id}/decide", s.requireRole(s.interceptDecide, "admin", "approver"))
 	mux.HandleFunc("GET /api/intercept/history", s.interceptHistory)
 	mux.HandleFunc("GET /api/intercept/history/{id}", s.interceptDetail)
 	mux.HandleFunc("GET /api/intercept/history/{id}/execution", s.interceptExecution)
@@ -1017,6 +1019,7 @@ func (s *Server) Handler() http.Handler {
 	root := http.NewServeMux()
 	root.HandleFunc("GET /healthz", s.healthz)
 	root.HandleFunc("GET /readyz", s.readyz)
+	root.HandleFunc("GET /metrics", s.metricsHandler)
 	root.Handle("/api/", api)
 	root.Handle("/", s.webuiHandler())
 	return root

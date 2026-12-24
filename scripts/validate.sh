@@ -269,7 +269,7 @@ if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; 
       export MONGO_INITDB_ROOT_USERNAME=validate
       export MONGO_INITDB_ROOT_PASSWORD=validate-placeholder
       export REDIS_PASSWORD=validate-placeholder
-      docker compose -f docker-compose.yml --profile browser --profile scopesentry --profile scan config --quiet
+      docker compose -f docker-compose.yml --profile browser --profile scopesentry --profile scan --profile egress config --quiet
       ARTEX_DOCKERFILE=source-artex/Dockerfile.from-source docker compose -f docker-compose.yml --profile browser --profile scopesentry --profile scan config --quiet
       if [[ -f docker-compose.lab.yml ]]; then
         docker compose -f docker-compose.yml -f docker-compose.lab.yml --profile browser --profile scopesentry --profile scan --profile lab config --quiet

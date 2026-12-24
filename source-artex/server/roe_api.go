@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -56,8 +55,13 @@ func (s *Server) taskRoEUpdate(w http.ResponseWriter, r *http.Request) {
 		Notes     string `json:"notes"`
 		ExpiresAt string `json:"expires_at"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decode(r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
+		return
+	}
+	actor := authActorFromCtx(r.Context())
+	if strictRBACEnabled() && strings.TrimSpace(req.Approver) != "" && strings.EqualFold(strings.TrimSpace(req.Approver), actor) {
+		writeErr(w, http.StatusForbidden, "ARTEX_STRICT_RBAC=1 requires approver to differ from requesting actor")
 		return
 	}
 	prof, ok := db.ValidRoEProfile(req.Profile)
@@ -100,6 +104,16 @@ func (s *Server) taskRoEUpdate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if s.m != nil && s.m.pg != nil {
+		_ = s.m.pg.RecordRoEAudit(r.Context(), db.RoEAuditEntry{
+			TaskID:  id,
+			Actor:   actor,
+			Action:  "upsert",
+			AuthRef: saved.AuthRef,
+			Profile: saved.Profile,
+			Note:    saved.Notes,
+		})
+	}
 	if t := s.m.ResolveTask(r.PathValue("id")); t != nil && s.engine != nil {
 		summary := "Updated RoE authorization (profile=" + saved.Profile + ")"
 		if saved.AuthRef != "" {
@@ -118,4 +132,32 @@ func (s *Server) taskRoEUpdate(w http.ResponseWriter, r *http.Request) {
 		"updated_at": saved.UpdatedAt,
 		"active":     saved.IsActive(time.Now()),
 	})
+}
+
+// POST /api/tasks/{id}/roe/revoke immediately expires an active RoE override.
+func (s *Server) taskRoERevoke(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, http.StatusBadRequest, "invalid task id")
+		return
+	}
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	if err := pg.ExpireTaskRoE(id); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	actor := authActorFromCtx(r.Context())
+	_ = pg.RecordRoEAudit(r.Context(), db.RoEAuditEntry{
+		TaskID: id,
+		Actor:  actor,
+		Action: "revoke",
+		Note:   "RoE revoked via API",
+	})
+	if t := s.m.ResolveTask(r.PathValue("id")); t != nil && s.engine != nil {
+		s.engine.emitActivity(t, db.Activity{Worker: actor, Kind: "note", Summary: "RoE authorization revoked immediately"})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"task_id": id, "active": false, "revoked": true})
 }

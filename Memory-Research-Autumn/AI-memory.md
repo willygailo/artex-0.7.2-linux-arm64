@@ -38,7 +38,8 @@ Curated, read-only reference index of authoritative public cybersecurity sources
 
 > **Additional Ecosystem Advisories (see `/opt/wordlists/cve-references.json`):** Android Security Bulletins (`https://source.android.com/docs/security/bulletin`), PostgreSQL Security (`https://www.postgresql.org/support/security/`), Nginx Security (`https://nginx.org/en/security_advisories.html`), Alpine SecDB (`https://security.alpinelinux.org/`), Cisco PSIRT, FortiGuard, Palo Alto, Juniper, and CISA ICS/Firmware advisories.
 >
-> **Swarm Lookup Extension:** `cve_intel_worker` → Sections 1, 2, 6 + Machine-Readable Feeds above; `remediation_worker` → Sections 2, 4, 6 + `remediation-tracking` skill.
+> **Swarm Lookup Extension:** `cve_intel_worker` → Sections 1, 2, 6 + Machine-Readable Feeds above (53 CPE mappings in `wordlists/tech-cpe-map.json`, `sbom_diff`); `remediation_worker` → Sections 2, 4, 6 + `remediation-tracking` skill (13 hardening YAML policy packs in `policies/hardening/`).
+> **Platform Inventory & Controls (Phase 2):** 44 host skills (43 mounted; `edr-bypass-re` quarantined), `verify_finding`, `update_hypothesis_status`, optional Tier B (`INSTALL_REDTEAM_API_PACK=1`) / Tier C (`INSTALL_CICD_IAC_PACK=1`) packs, persistent JWT revocation + `token_version`, optional `ARTEX_STRICT_RBAC=1` (`approval_users`, `roe_audit_log`, `POST /api/tasks/{id}/roe/revoke`), single-use 60s `POST /api/auth/sse-ticket`, immutable `task_reports` (`findings_json`/`csv_body`), SARIF `partialFingerprints`, `GET /metrics`, rotating JSONL audit log, and optional `egress` Compose profile.
 
 ---
 

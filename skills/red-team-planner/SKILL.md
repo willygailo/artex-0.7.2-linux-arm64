@@ -5,9 +5,9 @@ description: "Invoke this skill to orchestrate an end-to-end, authorized, non-de
 
 # red-team-planner: autonomous Docker Red Team orchestration
 
-Coordinate ARTEX's **Planner ↔ Worker** loop inside isolated `artex-worker`
-Docker containers across a full, scope-gated, evidence-backed security
-assessment lifecycle.
+Coordinate ARTEX's **Planner ↔ Worker** loop inside hardened single-container
+(`artex`, UID `10001`, seccomp/AppArmor/no-new-privileges) or sandboxed
+execution across a full, scope-gated, evidence-backed security assessment lifecycle.
 
 ## Hard gates (non-negotiable)
 
@@ -23,8 +23,10 @@ assessment lifecycle.
    task egress proxy → recording MITM proxy so confirmed findings bind cleanly
    via `finding-evidence`.
 4. **Sandbox & interactive shell awareness.**
-   - Commands execute inside disposable `artex-worker` containers (UID `10001`,
-     Landlock enforced). Use unprivileged-safe options (e.g., `nmap -sT`).
+   - Commands execute inside the hardened ARTEX runtime container (UID `10001`,
+     seccomp + optional AppArmor `artex-container` + `no-new-privileges` +
+     `cap_drop: ALL`, plus `ScopeGuard` policy enforcement). Use
+     unprivileged-safe options (e.g., `nmap -sT`).
    - If `ARTEX_SANDBOX_INTERACTIVE_SHELL=1` is enabled for stateful tmux PTY
      investigation, remember that `shell_send` input bypasses Bash-only argv
      rules — keep manual scope/safety discipline strict.
@@ -41,7 +43,7 @@ the **Asset Graph** and **Exploration Graph**:
 - Verify scope, exclusions, rate limits, and available test accounts.
 - Run a quick non-intrusive worker check (or `artex-toolcheck` if using the
   custom worker image) so intents match installed binaries and wordlists
-  (`/opt/wordlists` or `/mnt/extra/wordlists`).
+  (`/opt/wordlists`, mounted read-only from `./wordlists`).
 
 ### Phase 1 — Breadth-first recon & DNS posture
 - If ScopeSentry MCP is online with a scan node, run two-stage inventory via

@@ -7,9 +7,19 @@ description: "Authorized static audit of GitHub Actions, GitLab CI, and Jenkins 
 
 Use this skill on **authorized** repositories and workflow definitions inside the task workspace.
 
+## Tool Availability Check
+```sh
+for c in actionlint zizmor yq rg jq; do
+  command -v "$c" >/dev/null 2>&1 && echo "[OK] $c" || echo "[MISSING] $c"
+done
+```
+
 ## Workflow
 1. Locate pipeline files (`.github/workflows/*.yml`, `.gitlab-ci.yml`, `Jenkinsfile`, `azure-pipelines.yml`).
-2. Audit high-risk misconfigurations (read-only static review):
+2. Run optional static CI linters when installed (read-only, Tier B/C packs):
+   - `actionlint` (GitHub Actions syntax, expression typing, shellcheck integration)
+   - `zizmor .github/workflows` (template injection, impostor commits, excessive permissions, `pull_request_target`)
+3. Audit high-risk misconfigurations (read-only static review):
    - Unpinned third-party actions/templates (recommend full commit SHA pinning).
    - Overly broad `permissions:` blocks (recommend least-privilege default `contents: read`).
    - Unsafe `pull_request_target` / untrusted branch checkout paired with secret access.

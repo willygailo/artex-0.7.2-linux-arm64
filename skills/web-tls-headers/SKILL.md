@@ -26,7 +26,7 @@ method exposure, and stack/WAF fingerprinting for an authorized web target.
 ## Preflight tool check
 
 ```bash
-for c in curl openssl httpx sslscan testssl.sh testssl wafw00f whatweb jq; do
+for c in curl openssl httpx sslscan sslyze testssl.sh testssl wafw00f whatweb jq; do
   command -v "$c" >/dev/null 2>&1 && echo "OK: $c" || echo "MISSING: $c"
 done
 ```
@@ -107,6 +107,9 @@ echo | openssl s_client -servername "$HOST" -connect "$HOST:443" -showcerts 2>/d
 # sslscan (if available)
 sslscan --no-colour "$HOST:443" > tls-headers-out/sslscan.txt
 
+# sslyze (optional Python TLS analyzer when installed, e.g. Tier B/C pack)
+command -v sslyze >/dev/null 2>&1 && sslyze --json_out=tls-headers-out/sslyze.json "$HOST:443"
+
 # testssl (if available — prefer --fast for baseline; avoid DoS flags)
 TESTSSL_BIN="$(command -v testssl.sh || command -v testssl || true)"
 if [ -n "$TESTSSL_BIN" ]; then
@@ -125,7 +128,7 @@ Check for:
 ### 5. Tech stack & WAF/CDN fingerprinting
 
 ```bash
-# httpx (preferred built-in in artex-worker)
+# httpx (built-in in the ARTEX runtime image)
 echo "$TARGET" | httpx -silent -status-code -title -tech-detect -web-server -cdn -waf -json -o tls-headers-out/httpx.jsonl
 
 # Optional extras when installed

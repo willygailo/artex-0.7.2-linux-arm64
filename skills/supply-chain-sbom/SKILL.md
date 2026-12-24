@@ -9,7 +9,7 @@ Use this skill for authorized source repositories, container images, lockfiles, 
 
 ## Tool Availability Check
 ```sh
-for c in trivy syft osv-scanner grype semgrep govulncheck pip-audit jq; do
+for c in trivy syft osv-scanner grype semgrep govulncheck cosign pip-audit jq; do
   command -v "$c" >/dev/null 2>&1 && echo "[OK] $c" || echo "[MISSING] $c"
 done
 ```
@@ -23,5 +23,5 @@ done
    - Node.js: `npm audit --json > npm-audit.json` (`npm-audit-json`)
    - PHP: `composer audit --format=json > composer-audit.json` (`composer-audit-json`)
    - Go: `govulncheck -json ./... > govulncheck.json` (`govulncheck-json`)
-4. **Static Analysis**: Run `semgrep --config auto --json -o semgrep.json` and ingest (`semgrep-json`).
-5. **Triage**: Hand discovered CVEs to `cve_intel_worker` for NVD/CVE.org/KEV/OSV/GHSA/EPSS enrichment and Autumn Risk scoring. Never dump raw secrets or bulky JSON dumps into context.
+4. **Static Analysis & Provenance Verification**: Run `semgrep --config auto --json -o semgrep.json` and ingest (`semgrep-json`). For signed OCI images/artifacts (when `cosign` is installed), verify signatures read-only (`cosign verify --certificate-identity-regexp ...`) and attestations without storing keys.
+5. **Triage & SBOM Diff**: Hand discovered CVEs to `cve_intel_worker` for NVD/CVE.org/KEV/OSV/GHSA/EPSS enrichment and Autumn Risk scoring, and use `sbom_diff` to detect newly introduced or patched packages across scans. Never dump raw secrets or bulky JSON dumps into context.

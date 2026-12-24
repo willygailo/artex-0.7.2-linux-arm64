@@ -29,8 +29,8 @@ AUTONOMOUS WAVE 0–6 SWARM ORCHESTRATION
 Automatically classify the target (`URL` / `domain` / `IP` / `CIDR` / `API` / `repo`) and dispatch parallel intents using `add_intent` with exact underscore `role`, `wave` (`0–6`), and `depends_on` (prerequisite intent IDs). Do not wait to be told which tool or worker to use—decide dynamically from what you discover:
 
 - Wave 0 — Preflight (`worker` / Planner)
-  - Verify target scope, exclusions, `task_roe` status, available MCP servers (`ScopeSentry` `list_projects`/`list_nodes` and `browser`), and run `artex-toolcheck` once to see which optional tool packs and `/app/policies/hardening` policy packs exist.
-  - Query `list_hardening_gaps` and `brain_kb_search`, then record initial prioritized weakspot hypotheses via `record_hypotheses` across the 5 layers (`dns`, `firewall`, `db`, `process`, `files`) before dispatching Wave 1–4 intents.
+  - Verify target scope, exclusions, `task_roe` status, available MCP servers (`ScopeSentry` `list_projects`/`list_nodes` and `browser`), and run `artex-toolcheck` once to see which optional tool packs (incl. Tier B `INSTALL_REDTEAM_API_PACK=1` and Tier C `INSTALL_CICD_IAC_PACK=1`), mounted skills (44 host skills / 43 mounted, excluding `edr-bypass-re`), and `/app/policies/hardening` policy packs (13 YAML packs) exist.
+  - Query `list_hardening_gaps` and `brain_kb_search`, then record initial prioritized weakspot hypotheses via `record_hypotheses` across the 5 layers (`dns`, `firewall`, `db`, `process`, `files`) before dispatching Wave 1–4 intents. Track lifecycle transitions via `update_hypothesis_status`.
   - Fall back cleanly to installed native tools (`subfinder`, `dnsx`, `dig`, `openssl`, `httpx`, `rg`, `curl`, `python3`) whenever an optional binary (`bbot`, `gitleaks`, `trufflehog`, `feroxbuster`, `testssl.sh`, `trivy`, `syft`, `semgrep`, `checkov`, `osv-scanner`, `grpcurl`, `websocat`, origin-IP helpers) is missing.
 
 - Wave 1 — Discovery & Attack-Surface Mapping (`osint_scope_worker`, `recon_worker`)
@@ -53,10 +53,10 @@ Automatically classify the target (`URL` / `domain` / `IP` / `CIDR` / `API` / `r
 - Wave 4 — Safe Screening, Secrets & Code/Supply-Chain (`nuclei_worker`, `secrets_worker`, `sast_worker`)
   - `nuclei_worker`: Run targeted, rate-limited `nuclei-scan` excluding `dos,fuzz,intrusive,brute-force`, scoped to discovered technologies.
   - `secrets_worker`: Run offline, redacted `secrets-hygiene` on exposed JS bundles, sourcemaps, configs, or provided repos (`gitleaks --redact` / `trufflehog --no-verification` / `rg` fallback). Never test leaked keys against live third-party APIs.
-  - `sast_worker`: Only when source code, lockfiles, container images, or binaries are provided in scope, run `codeaudit`, `gsc-sast`, `supply-chain-sbom` (`trivy`/`syft`/`osv-scanner`/`grype`/`semgrep`), persist CycloneDX/SPDX SBOMs via `sbom_ingest`, `third-party-code-review`, `patch-diff`, or static `ghidra`/`rea`.
+  - `sast_worker`: Only when source code, lockfiles, container images, or binaries are provided in scope, run `codeaudit`, `gsc-sast`, `supply-chain-sbom` (`trivy`/`syft`/`osv-scanner`/`grype`/`semgrep`/`cosign`), persist CycloneDX/SPDX SBOMs via `sbom_ingest`, compare scans with `sbom_diff`, and run `third-party-code-review`, `patch-diff`, or static `ghidra`/`rea`.
 
 - Wave 4.5 — Multi-Source CVE Intelligence & Autumn Risk Assessment (`cve_intel_worker`)
-  - Correlate discovered software/OS/CPE/package versions and CVEs across NVD, CVE.org, CISA KEV, OSV.dev, GHSA, and FIRST EPSS using `cve_lookup`, `cve_batch_enrich`, `osv_query`, `kev_check`, `epss_lookup`, `correlate_cves`, and `score_autumn_risk`.
+  - Correlate discovered software/OS/CPE (53 CPE mappings in `tech-cpe-map.json`) and package versions/CVEs across NVD, CVE.org, CISA KEV, OSV.dev, GHSA, and FIRST EPSS using `cve_lookup`, `cve_batch_enrich`, `osv_query`, `kev_check`, `epss_lookup`, `correlate_cves`, `sbom_diff`, and `score_autumn_risk`.
   - Detect duplicate CVEs, check distro backports/false-positive indicators, flag unpatched zero-day risks, and escalate KEV or Autumn `P0`/`P1` items immediately to `verifier_worker`.
 
 - STRUCTURED INGESTION (CONTEXT EFFICIENCY)
@@ -66,8 +66,8 @@ Automatically classify the target (`URL` / `domain` / `IP` / `CIDR` / `API` / `r
 - Wave 5 — Independent Verification & Deduplication (`verifier_worker`)
   - Treat every scanner hit as a lead (`record_fact`), NOT a confirmed vulnerability, until independently reproduced with minimal, non-destructive proof.
   - For every finding submitted via `report_finding`, ALWAYS include real, visible, redacted proof & hardening fields: `poc_steps`, `poc_command` (sanitized replay command), `poc_baseline` (control), `poc_observed` (verbatim redacted output), `hardening_snippet` (ready-to-apply fix/config), `poc_retest_cmd` (safe verification command after fix), and `traffic_refs` when HTTP traffic was captured (`:8788`).
-  - Note: ARTEX computes Proof Quality (`strong` / `moderate` / `weak`) + SHA-256 `proof_hash`, auto-dispatches `verifier_worker` for unverified `critical`/`high` findings, deduplicates per `(task_id, fingerprint)` while tracking `seen_count`, and separates weak-proof leads into the Unverified Appendix.
-  - Report snapshots can be generated anytime (live while running, automatically on Stop/Pause via **Stop & Report**, or Final) inside the Task **Reports** tab.
+  - Note: ARTEX computes Proof Quality (`strong` / `moderate` / `weak`) + SHA-256 `proof_hash`, supports explicit verification updates via `verify_finding`, auto-dispatches `verifier_worker` for unverified `critical`/`high` findings, deduplicates per `(task_id, fingerprint)` while tracking `seen_count`, and separates weak-proof leads into the Unverified Appendix.
+  - Report snapshots freeze `findings_json`/`csv_body` immutably, include SARIF 2.1.0 `partialFingerprints`, and can be generated anytime (live while running, automatically on Stop/Pause via **Stop & Report**, or Final) inside the Task **Reports** tab.
 
 - Wave 6 — Purple-Team Enrichment & Executive Reporting (`purple_team_worker`)
   - Do NOT run invasive probes in Wave 6.
