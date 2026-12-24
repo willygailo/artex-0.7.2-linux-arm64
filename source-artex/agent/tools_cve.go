@@ -90,9 +90,15 @@ func (t *ToolSet) cveBatchEnrichTool() actool.CoreTool {
 			svc := t.cveSvc()
 			updated := 0
 			results := []map[string]any{}
+			warnings := []string{}
 			for _, fid := range a.FindingIDs {
 				f, err := pg.GetFinding(fid)
-				if err != nil || f == nil {
+				if err != nil {
+					warnings = append(warnings, fmt.Sprintf("finding #%d lookup error: %v", fid, err))
+					continue
+				}
+				if f == nil {
+					warnings = append(warnings, fmt.Sprintf("finding #%d not found", fid))
 					continue
 				}
 				cves := append([]string(nil), f.CVEIDs...)
@@ -100,8 +106,15 @@ func (t *ToolSet) cveBatchEnrichTool() actool.CoreTool {
 					cves = cveintel.ExtractCVEIDs(f.Name + " " + f.Summary + " " + f.Evidence)
 				}
 				var merged *cveintel.IntelEntry
+				lookupErrs := 0
 				for _, cid := range cves {
-					if ent, _, err := svc.LookupCVE(ctx, cid, false); err == nil && ent != nil {
+					ent, _, err := svc.LookupCVE(ctx, cid, false)
+					if err != nil {
+						lookupErrs++
+						warnings = append(warnings, fmt.Sprintf("finding #%d %s lookup failed: %v", fid, cid, err))
+						continue
+					}
+					if ent != nil {
 						_ = pg.LinkFindingCVE(db.FindingCVELink{
 							FindingID:       fid,
 							CVEID:           ent.CVEID,
@@ -112,6 +125,10 @@ func (t *ToolSet) cveBatchEnrichTool() actool.CoreTool {
 						})
 						merged = cveintel.MergeEntries(merged, ent)
 					}
+				}
+				// Never overwrite existing risk/KEV/ZeroDay fields if every upstream lookup failed.
+				if merged == nil && len(cves) > 0 && lookupErrs == len(cves) {
+					continue
 				}
 				riskIn := cveintel.AutumnRiskInput{
 					Severity:             f.Severity,
@@ -176,7 +193,7 @@ func (t *ToolSet) cveBatchEnrichTool() actool.CoreTool {
 					})
 				}
 			}
-			return jsonResult(map[string]any{"updated": updated, "results": results})
+			return jsonResult(map[string]any{"updated": updated, "results": results, "warnings": warnings})
 		},
 	)
 }
@@ -394,6 +411,39 @@ func (t *ToolSet) sbomIngestTool() actool.CoreTool {
 				return actool.Errorf(err.Error()), nil
 			}
 			return jsonResult(map[string]any{"sbom": saved, "components_saved": len(comps), "stats": res.Stats})
+		},
+	)
+}
+
+func (t *ToolSet) sbomDiffTool() actool.CoreTool {
+	return readTool(
+		"sbom_diff",
+		"Compare two persisted SBOM documents (from_id -> to_id) to identify added, removed, and version-changed components.",
+		obj(map[string]any{
+			"from_id": idp("Baseline SBOM document ID"),
+			"to_id":   idp("Comparison SBOM document ID"),
+		}, "from_id", "to_id"),
+		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+			var a struct {
+				FromID json.RawMessage `json:"from_id"`
+				ToID   json.RawMessage `json:"to_id"`
+			}
+			if err := json.Unmarshal(in, &a); err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
+			fromID, toID := pid(a.FromID), pid(a.ToID)
+			if fromID <= 0 || toID <= 0 {
+				return actool.Errorf("from_id and to_id must be positive SBOM IDs"), nil
+			}
+			pg := t.pgHandle()
+			if pg == nil {
+				return actool.Errorf("database unavailable"), nil
+			}
+			diff, err := pg.DiffSBOMDocuments(fromID, toID)
+			if err != nil {
+				return actool.Errorf(fmt.Sprintf("sbom_diff failed: %v", err)), nil
+			}
+			return jsonResult(diff)
 		},
 	)
 }

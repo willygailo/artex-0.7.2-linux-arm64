@@ -14,6 +14,8 @@ ENV_FILE="$ROOT_DIR/.env"
 EXAMPLE_FILE="$ROOT_DIR/.env.example"
 MODE="auto"          # auto | staged | from-source
 WITH_CVE_TOOLS=0
+WITH_REDTEAM_PACK=0
+WITH_CICD_PACK=0
 INTERACTIVE=0
 PRINT_STATUS=0
 
@@ -27,6 +29,8 @@ Options:
   --from-source          Set ARTEX_DOCKERFILE=source-artex/Dockerfile.from-source
   --staged               Set ARTEX_DOCKERFILE=source-artex/Dockerfile
   --with-cve-tools       Set INSTALL_CVE_TOOLS=1 (optional grype + pip-audit)
+  --with-redteam-pack    Set INSTALL_REDTEAM_API_PACK=1 (kr, jwt_tool, sslyze, schemathesis, dirsearch)
+  --with-cicd-pack       Set INSTALL_CICD_IAC_PACK=1 (actionlint, zizmor, hadolint, conftest, cosign, yq)
   --print-status         Print non-secret configuration summary after updating
   --env-file <path>      Override target .env path
   --example-file <path>  Override source .env.example path
@@ -39,8 +43,10 @@ while [[ $# -gt 0 ]]; do
     --interactive|-i) INTERACTIVE=1 ;;
     --from-source)    MODE="from-source" ;;
     --staged)         MODE="staged" ;;
-    --with-cve-tools) WITH_CVE_TOOLS=1 ;;
-    --print-status)   PRINT_STATUS=1 ;;
+    --with-cve-tools)    WITH_CVE_TOOLS=1 ;;
+    --with-redteam-pack) WITH_REDTEAM_PACK=1 ;;
+    --with-cicd-pack)    WITH_CICD_PACK=1 ;;
+    --print-status)      PRINT_STATUS=1 ;;
     --env-file)       ENV_FILE="$2"; shift ;;
     --example-file)   EXAMPLE_FILE="$2"; shift ;;
     -h|--help)        usage; exit 0 ;;
@@ -80,6 +86,8 @@ resolved_df = sys.argv[4]
 with_cve = sys.argv[5] == "1"
 print_status = sys.argv[6] == "1"
 interactive = sys.argv[7] == "1"
+with_redteam = sys.argv[8] == "1"
+with_cicd = sys.argv[9] == "1"
 
 created = not env_path.exists()
 existing_lines = env_path.read_text(encoding="utf-8").splitlines() if not created else []
@@ -146,12 +154,15 @@ for pw_key in ("POSTGRES_PASSWORD", "MONGO_INITDB_ROOT_PASSWORD", "REDIS_PASSWOR
 if created:
     for k, v in {
         "COMPOSE_PROFILES": "browser,scopesentry",
+        "INSTALL_WEB_RECON_TOOLS": "1",
         "INSTALL_ORIGIN_IP_TOOLS": "1",
         "INCLUDE_BBOT": "1",
         "INSTALL_SKILL_TOOLS": "1",
         "INSTALL_DEVSECOPS_TOOLS": "1",
         "INSTALL_CLOUD_IAC_TOOLS": "1",
         "INSTALL_CVE_TOOLS": "1" if with_cve else "0",
+        "INSTALL_REDTEAM_API_PACK": "1" if with_redteam else "0",
+        "INSTALL_CICD_IAC_PACK": "1" if with_cicd else "0",
         "ARTEX_DOCKERFILE": resolved_df,
     }.items():
         if set_key(lines, k, v):
@@ -163,6 +174,12 @@ else:
             changed = True
     if with_cve:
         if set_key(lines, "INSTALL_CVE_TOOLS", "1"):
+            changed = True
+    if with_redteam:
+        if set_key(lines, "INSTALL_REDTEAM_API_PACK", "1"):
+            changed = True
+    if with_cicd:
+        if set_key(lines, "INSTALL_CICD_IAC_PACK", "1"):
             changed = True
 
 # 4. Optional guided wizard for API keys, timezone, and optional CVE tools.
@@ -291,12 +308,15 @@ if print_status:
         "ARTEX_LLM_PROVIDER",
         "ARTEX_LLM_MODEL",
         "ARTEX_LLM_BASE_URL",
+        "INSTALL_WEB_RECON_TOOLS",
         "INSTALL_ORIGIN_IP_TOOLS",
         "INCLUDE_BBOT",
         "INSTALL_SKILL_TOOLS",
         "INSTALL_DEVSECOPS_TOOLS",
         "INSTALL_CLOUD_IAC_TOOLS",
         "INSTALL_CVE_TOOLS",
+        "INSTALL_REDTEAM_API_PACK",
+        "INSTALL_CICD_IAC_PACK",
         "ARTEX_UNTRUSTED_BOUNDARY",
         "ARTEX_REDACT_SECRETS",
         "ARTEX_CVE_INTEL_ONLINE",
@@ -307,4 +327,4 @@ if print_status:
         state = "[set]" if final.get(sk, "").strip() else "[empty]"
         print(f"  {sk}={state}")
 PY
-python3 "$PY_SCRIPT" "$ENV_FILE" "$EXAMPLE_FILE" "$MODE" "$RESOLVED_DOCKERFILE" "$WITH_CVE_TOOLS" "$PRINT_STATUS" "$INTERACTIVE"
+python3 "$PY_SCRIPT" "$ENV_FILE" "$EXAMPLE_FILE" "$MODE" "$RESOLVED_DOCKERFILE" "$WITH_CVE_TOOLS" "$PRINT_STATUS" "$INTERACTIVE" "$WITH_REDTEAM_PACK" "$WITH_CICD_PACK"

@@ -150,7 +150,9 @@ func (s *Server) delegateToTask(ctx context.Context, in json.RawMessage, pick fu
 	var head struct {
 		TaskID string `json:"task_id"`
 	}
-	_ = json.Unmarshal(in, &head)
+	if err := json.Unmarshal(in, &head); err != nil {
+		return actool.Errorf("invalid arguments: " + err.Error()), nil
+	}
 	if strings.TrimSpace(head.TaskID) == "" {
 		return actool.Errorf("task_id is required"), nil
 	}
@@ -159,10 +161,22 @@ func (s *Server) delegateToTask(ctx context.Context, in json.RawMessage, pick fu
 		return actool.Errorf("task not found: " + head.TaskID), nil
 	}
 	var m map[string]json.RawMessage
-	_ = json.Unmarshal(in, &m)
+	if err := json.Unmarshal(in, &m); err != nil {
+		return actool.Errorf("invalid arguments: " + err.Error()), nil
+	}
 	delete(m, "task_id")
-	inner, _ := json.Marshal(m)
+	inner, err := json.Marshal(m)
+	if err != nil {
+		return actool.Errorf("marshal error: " + err.Error()), nil
+	}
 	tsx := agent.NewToolSet(t.Store, "orchestrator")
+	if tid, perr := strconv.ParseInt(t.ID, 10, 64); perr == nil && tid > 0 {
+		tsx.SetTaskID(tid)
+		if s.m.Assets() != nil {
+			tsx.SetCoverageEnabled(s.m.Assets().CoverageEnabled(tid))
+		}
+	}
+	tsx.SetFindingRecorder(s.evidenceStore())
 	if s.m.Assets() != nil {
 		tsx.SetAssetStore(s.m.Assets(), s.m.Assets().Companies())
 	}
@@ -587,23 +601,23 @@ func (s *Server) reseedGoalsPrompt() {
 	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
 		return
 	}
-	defer func() { _ = s.m.pg.SetSetting(flag, "true") }() // 无论成功与否只尝试一次
 	a, err := s.m.pg.GetAgentByKey("goals")
 	if err != nil || a == nil {
-		return // 全新库尚未建 agent 行时,seedPrompts 会直接 seed 最新默认,无需此迁移
+		return
 	}
 	tmpl := agent.BuiltinPromptSeeds()["goals"]
 	if tmpl == "" {
 		return
 	}
-	// 全新库 seedPrompts 已 seed 最新默认 → 当前版本已等于代码默认,不必再追加重复版本。
 	if cur, err := s.m.pg.CurrentPrompt(a.ID); err == nil && cur == tmpl {
+		_ = s.m.pg.SetSetting(flag, "true")
 		return
 	}
 	if _, err := s.m.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
 		log.Printf("[prompts] failed to refresh goals prompt to new default: %v", err)
 		return
 	}
+	_ = s.m.pg.SetSetting(flag, "true")
 	log.Printf("[prompts] appended new default version for goals prompt (added constraint-extraction step, one-time)")
 }
 
@@ -617,23 +631,23 @@ func (s *Server) reseedMainAgentPrompt() {
 	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
 		return
 	}
-	defer func() { _ = s.m.pg.SetSetting(flag, "true") }() // 无论成功与否只尝试一次
 	a, err := s.m.pg.GetAgentByKey("mainagent")
 	if err != nil || a == nil {
-		return // 全新库尚未建 agent 行时,seedPrompts 会直接 seed 最新默认,无需此迁移
+		return
 	}
 	tmpl := agent.BuiltinPromptSeeds()["mainagent"]
 	if tmpl == "" {
 		return
 	}
-	// 全新库 seedPrompts 已 seed 最新默认 → 当前版本已等于代码默认,不必再追加重复版本。
 	if cur, err := s.m.pg.CurrentPrompt(a.ID); err == nil && cur == tmpl {
+		_ = s.m.pg.SetSetting(flag, "true")
 		return
 	}
 	if _, err := s.m.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
 		log.Printf("[prompts] failed to refresh mainagent prompt to new default: %v", err)
 		return
 	}
+	_ = s.m.pg.SetSetting(flag, "true")
 	log.Printf("[prompts] appended new default version for mainagent prompt (added goal-met intent confirmation, one-time)")
 }
 
@@ -648,23 +662,23 @@ func (s *Server) reseedPlannerPrompt() {
 	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
 		return
 	}
-	defer func() { _ = s.m.pg.SetSetting(flag, "true") }() // 无论成功与否只尝试一次
 	a, err := s.m.pg.GetAgentByKey("planner")
 	if err != nil || a == nil {
-		return // 全新库尚未建 agent 行时,seedPrompts 会直接 seed 最新默认,无需此迁移
+		return
 	}
 	tmpl := agent.BuiltinPromptSeeds()["planner"]
 	if tmpl == "" {
 		return
 	}
-	// 全新库 seedPrompts 已 seed 最新默认 → 当前版本已等于代码默认,不必再追加重复版本。
 	if cur, err := s.m.pg.CurrentPrompt(a.ID); err == nil && cur == tmpl {
+		_ = s.m.pg.SetSetting(flag, "true")
 		return
 	}
 	if _, err := s.m.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
 		log.Printf("[prompts] failed to refresh planner prompt to new default: %v", err)
 		return
 	}
+	_ = s.m.pg.SetSetting(flag, "true")
 	log.Printf("[prompts] appended new default version for planner prompt (compact refactor, one-time)")
 }
 
@@ -678,23 +692,23 @@ func (s *Server) reseedWorkerPrompt() {
 	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
 		return
 	}
-	defer func() { _ = s.m.pg.SetSetting(flag, "true") }() // 无论成功与否只尝试一次
 	a, err := s.m.pg.GetAgentByKey("worker")
 	if err != nil || a == nil {
-		return // 全新库尚未建 agent 行时,seedPrompts 会直接 seed 最新默认,无需此迁移
+		return
 	}
 	tmpl := agent.BuiltinPromptSeeds()["worker"]
 	if tmpl == "" {
 		return
 	}
-	// 全新库 seedPrompts 已 seed 最新默认 → 当前版本已等于代码默认,不必再追加重复版本。
 	if cur, err := s.m.pg.CurrentPrompt(a.ID); err == nil && cur == tmpl {
+		_ = s.m.pg.SetSetting(flag, "true")
 		return
 	}
 	if _, err := s.m.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
 		log.Printf("[prompts] failed to refresh worker prompt to new default: %v", err)
 		return
 	}
+	_ = s.m.pg.SetSetting(flag, "true")
 	log.Printf("[prompts] appended new default version for worker prompt (narrowed context lookup tools, one-time)")
 }
 

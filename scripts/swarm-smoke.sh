@@ -137,9 +137,16 @@ for key in "${expected[@]}"; do
 done
 [[ "$missing" -eq 0 ]] && pass "all 17 Swarm specialist agents present in PostgreSQL" || fail "$missing Swarm agent(s) missing"
 
-# 7. Toolcheck summary
+# 7. Toolcheck summary (verifies Tier A core parity + optional packs)
 echo "--- artex-toolcheck ---"
 docker exec artex artex-toolcheck || warn "artex-toolcheck reported missing optional tools"
+for core_bin in govulncheck gobuster arjun wafw00f dnsrecon strings; do
+  if docker exec artex command -v "$core_bin" >/dev/null 2>&1; then
+    pass "core parity tool present: $core_bin"
+  else
+    warn "core parity tool missing (rebuild/stage to populate): $core_bin"
+  fi
+done
 
 # 8. Optional lab target reachability
 if container_running "artex-lab-target"; then

@@ -24,6 +24,15 @@ func compactIntents(ns []*db.Node, parentsOf, yieldsOf map[int64][]int64) []map[
 		var p map[string]any
 		_ = json.Unmarshal(n.Payload, &p)
 		m := map[string]any{"id": n.ID, "summary": p["summary"], "state": n.State}
+		if r, ok := p["role"].(string); ok && strings.TrimSpace(r) != "" {
+			m["role"] = r
+		}
+		if wv, ok := p["wave"].(float64); ok && wv >= 0 {
+			m["wave"] = int(wv)
+		}
+		if deps, ok := p["depends_on"]; ok && deps != nil {
+			m["depends_on"] = deps
+		}
 		if n.Inherited {
 			m["source_task_id"] = n.SourceTaskID
 			m["inherited"] = true
@@ -57,7 +66,8 @@ type ToolSet struct {
 	cs              *db.CompanyStore // company store (optional)
 	ts              *db.ExplorationStore
 	worker          string
-	taskID          int64 // PG tasks.id; 0 when unknown (tests / orchestrator cross-task reads)
+	role            string // canonical Swarm agentKey (e.g. "verifier_worker"); distinct from pool slot name
+	taskID          int64  // PG tasks.id; 0 when unknown (tests / orchestrator cross-task reads)
 	// coverageDisabled mirrors tasks.coverage_enabled=false. Stored inverted so the
 	// zero value (all existing ToolSet constructions) means ENABLED — matching the
 	// DB default (true). When true: graphOverviewData drops the coverage block, the
@@ -223,6 +233,16 @@ func (t *ToolSet) AddHintTool() actool.CoreTool            { return t.addHint() 
 
 // SetEnrich wires the async enrichment engine (DNS/HTTP auto-completion).
 func (t *ToolSet) SetEnrich(e EnrichTrigger) { t.enrich = e }
+
+// SetRole binds the canonical Swarm specialist role key (distinct from pool slot name work#N).
+func (t *ToolSet) SetRole(role string) { t.role = strings.TrimSpace(role) }
+
+func (t *ToolSet) effectiveRole() string {
+	if t.role != "" {
+		return t.role
+	}
+	return t.worker
+}
 
 // SetOwnerNode sets the exploration node that writes anchor to (worker: its
 // intent node; planner/main: the begin root). Assets created/referenced while
@@ -994,7 +1014,7 @@ func compactFact(n *db.Node) map[string]any {
 }
 
 func (t *ToolSet) nodeDetail() actool.CoreTool {
-	return t.readExpTool("node_detail", "Fetch the full content of an exploration graph node by id from this task or a directly related task. Inherited nodes carry source_task_id/inherited=true and are read-only. Only accepts exploration node ids returned by list_facts/list_findings/graph_overview; for assets use list_assets/asset_neighbors.",
+	return t.readExpTool("node_detail", "Fetch the full content of an exploration graph node by id from this task or a directly related task. Inherited nodes carry source_task_id/inherited=true and are read-only. Only accepts exploration node ids returned by list_facts/list_findings/graph_overview; for assets use list_assets.",
 		obj(map[string]any{"id": idp("Exploration graph node id (not an asset id)")}, "id"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
@@ -1010,7 +1030,7 @@ func (t *ToolSet) nodeDetail() actool.CoreTool {
 				return actool.Errorf(err.Error()), nil
 			}
 			if n == nil {
-				return actool.Errorf(fmt.Sprintf("exploration node %d not found. If you meant to look up an asset, use list_assets / asset_neighbors (assets and exploration nodes use separate id spaces; asset ids cannot be passed to node_detail).", id)), nil
+				return actool.Errorf(fmt.Sprintf("exploration node %d not found. If you meant to look up an asset, use list_assets (assets and exploration nodes use separate id spaces; asset ids cannot be passed to node_detail).", id)), nil
 			}
 			if err := t.ts.PopulateFindingTrafficIDs([]*db.Node{n}); err != nil {
 				return actool.Errorf(err.Error()), nil
@@ -1084,6 +1104,39 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 	if !ok {
 		return 0, fmt.Errorf("unknown swarm role %q: valid roles are %s", it.Role, strings.Join(swarmRoleEnum(), ", "))
 	}
+	if it.Wave < 0 || it.Wave > 6 {
+		return 0, fmt.Errorf("invalid wave %d: must be 0..6", it.Wave)
+	}
+	deps := pidList(it.DependsOn)
+	for _, did := range deps {
+		dn, derr := t.ts.GetNodeWithSources(did)
+		if derr != nil || dn == nil || dn.Kind != db.KindIntent {
+			return 0, fmt.Errorf("depends_on intent id %d does not exist in this task", did)
+		}
+	}
+	// Deduplicate against currently open/running intents with matching role, wave, and normalized summary.
+	normSum := strings.ToLower(strings.Join(strings.Fields(it.Summary), " "))
+	if existing, lerr := t.ts.ListByKind(db.KindIntent, 300); lerr == nil {
+		for _, ex := range existing {
+			if ex.State != "open" && ex.State != "pending" && ex.State != "running" {
+				continue
+			}
+			var ep map[string]any
+			_ = json.Unmarshal(ex.Payload, &ep)
+			exSum, _ := ep["summary"].(string)
+			exRole, _ := ep["role"].(string)
+			if exRole == "" {
+				exRole = "worker"
+			}
+			exWave := 0
+			if wf, ok := ep["wave"].(float64); ok {
+				exWave = int(wf)
+			}
+			if strings.ToLower(strings.Join(strings.Fields(exSum), " ")) == normSum && exRole == role && exWave == it.Wave {
+				return ex.ID, nil
+			}
+		}
+	}
 	payload := map[string]any{"summary": it.Summary}
 	if role != "" && role != "worker" {
 		payload["role"] = role
@@ -1091,7 +1144,7 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 	if it.Wave > 0 && it.Wave <= 6 {
 		payload["wave"] = it.Wave
 	}
-	if deps := pidList(it.DependsOn); len(deps) > 0 {
+	if len(deps) > 0 {
 		payload["depends_on"] = deps
 	}
 	if len(anchors) > 0 {
@@ -1121,7 +1174,23 @@ func (t *ToolSet) addIntent() actool.CoreTool {
 	return t.writeExpTool("add_intent", "Create exploration direction(s), add them to the frontier, and link them into the exploration chain. An intent is an open-ended exploration direction, not a fixed type — describe what to explore/verify/exploit in one sentence using summary.\n"+
 		"★ Prefer batching: put multiple new directions selected in a round into the intents array to submit at once (saves round-trips vs. calling one by one). Returns an ids array matching intents in length and order (failed items have id=0; see errors for details). For a single item, omit intents and provide top-level summary.",
 		obj(map[string]any{
-			"intents":    map[string]any{"type": "array", "description": "[Preferred] Array of new exploration directions to add, processed in order. Each element has the same fields as the top-level fields below (summary/asset_ids/parent_ids/priority). Returns ids matching this array in length and order.", "items": map[string]any{"type": "object"}},
+			"intents": map[string]any{
+				"type":        "array",
+				"description": "[Preferred] Array of new exploration directions to add, processed in order. Returns ids matching this array in length and order.",
+				"items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"summary":    str("One-sentence exploration direction: target + what + why"),
+						"asset_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
+						"parent_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
+						"priority":   intp("Priority 0-10, default 5"),
+						"role":       map[string]any{"type": "string", "enum": swarmRoleEnum()},
+						"wave":       intp("Execution wave 0-6"),
+						"depends_on": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
+					},
+					"required": []string{"summary"},
+				},
+			},
 			"summary":    str("[Single] One-sentence description of this exploration direction: what to do and why. Clear direction is sufficient; does not depend on asset ids."),
 			"asset_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Target asset id(s) to test/attack for this direction (**pass whenever possible**, 0/1/multiple; these are asset ids returned by list_assets, not exploration node ids): which assets (sites/endpoints/parameters/hosts, etc.) this exploration direction targets. Whenever the direction focuses on specific assets, be sure to include them — this is the structured marker of which targets this exploration hits, used for coverage deduplication and linking intents into the asset chain. Leave empty only for purely global reconnaissance with no specific target asset."},
 			"parent_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Upstream anchor id(s) (optional, 0/1/multiple): which confirmed fact/finding node(s) this direction derives from. **Only existing fact/finding node ids are allowed — never intents/goals/hints** — intents must be anchored in confirmed knowledge (discovery-driven, not ungrounded planning). Pass multiple when several facts combine into a new intent; leave empty for top-level new reconnaissance directions (automatically linked to the task's origin fact)."},
@@ -1361,9 +1430,9 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		input.AutumnRiskScore = ar.Score
 		input.AutumnPriorityTier = ar.Tier
 		input.ZeroDayRisk = ar.ZeroDayRisk
-		if t.worker == "verifier_worker" {
+		if t.effectiveRole() == "verifier_worker" {
 			input.VerificationState = "confirmed"
-			input.VerifiedBy = t.worker
+			input.VerifiedBy = t.effectiveRole()
 		}
 		var recorded *db.RecordedFinding
 		if t.findingRecorder != nil {
@@ -2152,6 +2221,37 @@ func swarmRoleEnum() []string {
 	return out
 }
 
+func (t *ToolSet) verifyFinding() actool.CoreTool {
+	return t.writeExpTool(
+		"verify_finding",
+		"Transition an existing finding node's verification state in place (confirmed | refuted | false_positive | inconclusive) without creating a duplicate finding.",
+		obj(map[string]any{
+			"finding_id": idp("Existing finding exploration node ID to verify"),
+			"state":      map[string]any{"type": "string", "enum": []string{"confirmed", "refuted", "false_positive", "inconclusive"}},
+			"reason":     str("Concise verification rationale and observed control/test comparison"),
+		}, "finding_id", "state"),
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
+			var a struct {
+				FindingID json.RawMessage `json:"finding_id"`
+				State     string          `json:"state"`
+				Reason    string          `json:"reason"`
+			}
+			if err := json.Unmarshal(in, &a); err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
+			fid := pid(a.FindingID)
+			if fid <= 0 {
+				return actool.Errorf("finding_id must be a positive finding node ID"), nil
+			}
+			node, err := t.ts.UpdateFindingVerification(ctx, fid, a.State, t.effectiveRole(), a.Reason)
+			if err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
+			return jsonResult(map[string]any{"node_id": node.ID, "verification_state": a.State, "verified_by": t.effectiveRole()})
+		},
+	)
+}
+
 // PlannerTools is the read + intent-generation + goal-judgement tool set.
 func (t *ToolSet) PlannerTools() []actool.CoreTool {
 	return []actool.CoreTool{
@@ -2164,7 +2264,7 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		t.addFinding(),
 		// Defensive Brain, Hardening & Structured Brainstorming tools.
 		t.brainKBSearchTool(), t.brainCorrelateTool(), t.listHardeningGapsTool(),
-		t.recordHypothesesTool(), t.listHypothesesTool(), t.proposeKBImprovementTool(),
+		t.recordHypothesesTool(), t.listHypothesesTool(), t.updateHypothesisStatusTool(), t.proposeKBImprovementTool(),
 		// list_companies：查看企业列表 + scope + 资产数（拿 company_id / 理解归属范围）。
 		t.listCompanies(),
 		// list_assets：规划时按 DSL 检索全资产库（配合 list_untested_assets 的"范围内未测"视角，

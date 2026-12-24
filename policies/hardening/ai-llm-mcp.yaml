@@ -1,0 +1,25 @@
+domain: AI, LLM & MCP Security
+slug: ai-llm-mcp
+version: "1.0"
+controls:
+  - id: AI-01
+    title: Protect LLM and MCP endpoints with authentication and rate limits
+    severity: critical
+    keywords: [ollama, vllm, litellm, mcp, llm, ai-plugin, prompt, inference]
+    frameworks: [OWASP-LLM-2025:LLM06, OWASP-LLM-2025:LLM10, NIST-AI-RMF]
+    remediation: Place model inference and MCP servers behind authenticated gateways with per-tenant rate limits, token quotas, and loopback/private network binding.
+    snippet: "proxy_set_header Authorization $http_authorization; limit_req zone=llm_rl burst=10 nodelay;"
+  - id: AI-02
+    title: Frame untrusted tool and RAG content outside system instructions
+    severity: high
+    keywords: [prompt injection, rag, untrusted, tool output, mcp]
+    frameworks: [OWASP-LLM-2025:LLM01, CWE-1427]
+    remediation: Wrap external/retrieved data in nonce-tagged untrusted-data delimiters and enforce strict server-side tool allowlists and approval gates.
+    snippet: "ARTEX_UNTRUSTED_BOUNDARY=1"
+  - id: AI-03
+    title: Redact credentials and PII across prompts, traces, and outputs
+    severity: high
+    keywords: [openai, anthropic, api key, llm trace, prompt leak, rag]
+    frameworks: [OWASP-LLM-2025:LLM02, CWE-532]
+    remediation: Enable mandatory secret redaction before persisting transcripts, traces, exports, or vector embeddings.
+    snippet: "ARTEX_REDACT_SECRETS=1"

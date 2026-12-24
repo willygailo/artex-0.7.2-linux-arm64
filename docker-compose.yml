@@ -87,6 +87,7 @@ services:
     container_name: artex
     user: "10001:10001"
     read_only: true
+    init: true
     mem_limit: ${ARTEX_MEM_LIMIT:-2048m}
     pids_limit: 512
     tmpfs:
@@ -100,6 +101,7 @@ services:
         INSTALL_ORIGIN_IP_TOOLS: ${INSTALL_ORIGIN_IP_TOOLS:-0}
         INCLUDE_BBOT: ${INCLUDE_BBOT:-0}
         REQUIRE_TOOL_SHA256: ${REQUIRE_TOOL_SHA256:-1}
+        INSTALL_WEB_RECON_TOOLS: ${INSTALL_WEB_RECON_TOOLS:-1}
         INSTALL_SKILL_TOOLS: ${INSTALL_SKILL_TOOLS:-0}
         GITLEAKS_SHA256: ${GITLEAKS_SHA256:-}
         TRUFFLEHOG_SHA256: ${TRUFFLEHOG_SHA256:-}
@@ -114,6 +116,15 @@ services:
         WEBSOCAT_SHA256: ${WEBSOCAT_SHA256:-}
         INSTALL_CVE_TOOLS: ${INSTALL_CVE_TOOLS:-0}
         GRYPE_SHA256: ${GRYPE_SHA256:-}
+        INSTALL_REDTEAM_API_PACK: ${INSTALL_REDTEAM_API_PACK:-0}
+        KITERUNNER_SHA256: ${KITERUNNER_SHA256:-}
+        INSTALL_CICD_IAC_PACK: ${INSTALL_CICD_IAC_PACK:-0}
+        ACTIONLINT_SHA256: ${ACTIONLINT_SHA256:-}
+        ZIZMOR_SHA256: ${ZIZMOR_SHA256:-}
+        HADOLINT_SHA256: ${HADOLINT_SHA256:-}
+        CONFTEST_SHA256: ${CONFTEST_SHA256:-}
+        COSIGN_SHA256: ${COSIGN_SHA256:-}
+        YQ_SHA256: ${YQ_SHA256:-}
     security_opt:
       - "no-new-privileges:true"
       - "seccomp=./deploy/seccomp/artex-default.json"
@@ -195,7 +206,7 @@ services:
       context: .
       dockerfile: Dockerfile.playwright-mcp
       args:
-        PLAYWRIGHT_MCP_SPEC: ${PLAYWRIGHT_MCP_SPEC:-@playwright/mcp}
+        PLAYWRIGHT_MCP_SPEC: ${PLAYWRIGHT_MCP_SPEC:-@playwright/mcp@0.0.88}
     security_opt:
       - "no-new-privileges:true"
     cap_drop:

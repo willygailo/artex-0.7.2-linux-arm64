@@ -199,7 +199,7 @@ func writeFindingMarkdownSection(b *strings.Builder, idx int, f *db.DBFinding) {
 // SingleFindingMarkdown 渲染单条漏洞为一份独立 Markdown(用于「一漏洞一文件」打包)。
 func SingleFindingMarkdown(f *db.DBFinding, generatedAt time.Time) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# [%s] %s\n\n", strings.ToUpper(nz(f.Severity, "info")), findingTitle(f))
+	fmt.Fprintf(&b, "# [%s] %s\n\n", strings.ToUpper(nz(f.Severity, "info")), guard.RedactSecrets(findingTitle(f)))
 	if f.VulnClass != "" {
 		fmt.Fprintf(&b, "- **Category**: %s\n", f.VulnClass)
 	}
@@ -274,6 +274,19 @@ func FindingFilename(f *db.DBFinding) string {
 	return name + ".md"
 }
 
+// csvSafeCell neutralizes spreadsheet formula injection (CWE-1236) and redacts secrets.
+func csvSafeCell(s string) string {
+	out := guard.RedactSecrets(s)
+	trimmed := strings.TrimLeft(out, " ")
+	if trimmed != "" {
+		switch trimmed[0] {
+		case '=', '+', '-', '@', '\t', '\r':
+			return "'" + out
+		}
+	}
+	return out
+}
+
 // FindingsCSV 把一批 findings 渲染成 CSV(带 UTF-8 BOM,便于 Excel 正确识别中文)。
 // 不含大段 report/evidence 全文,只放摘要类字段;需要全文用 Markdown/JSON 导出。
 func FindingsCSV(fs []*db.DBFinding) []byte {
@@ -287,22 +300,22 @@ func FindingsCSV(fs []*db.DBFinding) []byte {
 	for _, f := range items {
 		_ = w.Write([]string{
 			fmt.Sprintf("%d", f.ID),
-			findingTitle(f),
-			f.VulnClass,
-			nz(f.Severity, "info"),
-			nz(f.Status, "pending"),
-			f.TaskDescription,
+			csvSafeCell(findingTitle(f)),
+			csvSafeCell(f.VulnClass),
+			csvSafeCell(nz(f.Severity, "info")),
+			csvSafeCell(nz(f.Status, "pending")),
+			csvSafeCell(f.TaskDescription),
 			f.CreatedAt.Format("2006-01-02 15:04:05"),
-			strings.TrimSpace(f.Summary),
-			strings.Join(f.CVEIDs, ";"),
+			csvSafeCell(strings.TrimSpace(f.Summary)),
+			csvSafeCell(strings.Join(f.CVEIDs, ";")),
 			fmt.Sprintf("%.1f", f.CVSSScore),
 			fmt.Sprintf("%.1f", f.CVSSV4Score),
 			fmt.Sprintf("%.5f", f.EPSSScore),
 			fmt.Sprintf("%t", f.IsKEV),
 			fmt.Sprintf("%.2f", f.AutumnRiskScore),
-			f.AutumnPriorityTier,
-			f.Ecosystem,
-			f.FixedVersion,
+			csvSafeCell(f.AutumnPriorityTier),
+			csvSafeCell(f.Ecosystem),
+			csvSafeCell(f.FixedVersion),
 			fmt.Sprint(len(f.TrafficBindings)), findingTrafficIDs(f),
 		})
 	}
@@ -330,9 +343,10 @@ func findingTrafficMarkdown(f *db.DBFinding, attachments bool) string {
 		out.WriteString("Evidence has changed; detailed report needs updating.\n\n")
 	}
 	for i, b := range f.TrafficBindings {
-		fmt.Fprintf(&out, "%d. **Evidence #%d · %s** — `%s %s`, status %d\n", i+1, b.ID, b.Role, b.Snapshot.Method, strings.ReplaceAll(b.Snapshot.URL, "`", "%60"), b.Snapshot.Status)
+		safeURL := guard.RedactSecrets(strings.ReplaceAll(b.Snapshot.URL, "`", "%60"))
+		fmt.Fprintf(&out, "%d. **Evidence #%d · %s** — `%s %s`, status %d\n", i+1, b.ID, b.Role, b.Snapshot.Method, safeURL, b.Snapshot.Status)
 		if b.Note != "" {
-			fmt.Fprintf(&out, "   %s\n", strings.ReplaceAll(b.Note, "\n", "\n   "))
+			fmt.Fprintf(&out, "   %s\n", strings.ReplaceAll(guard.RedactSecrets(b.Note), "\n", "\n   "))
 		}
 		if attachments {
 			fmt.Fprintf(&out, "   [Request](evidence/%d/%d/request.http) · [Response](evidence/%d/%d/response.http)\n", f.ID, b.ID, f.ID, b.ID)

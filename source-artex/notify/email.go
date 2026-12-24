@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"mime"
 	"net"
+	"net/mail"
 	"net/smtp"
 	"strconv"
 	"strings"
@@ -193,10 +194,36 @@ func smtpReplyCode(text string) int {
 // 正文用 base64 编码有两个原因：一是 SMTP 规定单行不超过 1000 字节，而 HTML
 // 正文（尤其汇总邮件）很容易出现超长行；二是 base64 天然不会出现以 "." 开头
 // 的行，省去 SMTP 点号转义的麻烦。
+func sanitizeSMTPHeaderAddr(raw string) (string, error) {
+	if strings.ContainsAny(raw, "\r\n\x00") {
+		return "", fmt.Errorf("invalid email address: control character rejected")
+	}
+	addr, err := mail.ParseAddress(strings.TrimSpace(raw))
+	if err != nil {
+		return "", fmt.Errorf("invalid email address %q: %w", raw, err)
+	}
+	if addr.Name == "" {
+		return addr.Address, nil
+	}
+	return addr.String(), nil
+}
+
 func buildEmailMessage(from string, to []string, m Message) (string, error) {
+	cleanFrom, err := sanitizeSMTPHeaderAddr(from)
+	if err != nil {
+		return "", err
+	}
+	cleanTo := make([]string, 0, len(to))
+	for _, r := range to {
+		ca, err := sanitizeSMTPHeaderAddr(r)
+		if err != nil {
+			return "", err
+		}
+		cleanTo = append(cleanTo, ca)
+	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "From: %s\r\n", from)
-	fmt.Fprintf(&b, "To: %s\r\n", strings.Join(to, ", "))
+	fmt.Fprintf(&b, "From: %s\r\n", cleanFrom)
+	fmt.Fprintf(&b, "To: %s\r\n", strings.Join(cleanTo, ", "))
 	// 中文主题必须做 RFC 2047 编码，否则会被客户端显示成乱码。
 	fmt.Fprintf(&b, "Subject: %s\r\n", mime.QEncoding.Encode("utf-8", htmlTitle(m)))
 	b.WriteString("MIME-Version: 1.0\r\n")

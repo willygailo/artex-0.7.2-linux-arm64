@@ -115,8 +115,9 @@ func ScoreAutumnRisk(in AutumnRiskInput) AutumnRiskResult {
 		raw *= proofMod
 	}
 
-	// 7. Compensating controls residual adjustment (-15% when documented; never hides KEV)
-	if strings.TrimSpace(in.CompensatingControls) != "" {
+	// 7. Compensating controls residual adjustment (-15% only for concrete documented controls; never hides KEV)
+	cc := strings.ToLower(strings.TrimSpace(in.CompensatingControls))
+	if cc != "" && cc != "tbd" && cc != "none" && cc != "n/a" && cc != "na" && cc != "unknown" && cc != "-" {
 		reduction := raw * 0.15
 		raw -= reduction
 		res.Breakdown["compensating_controls"] = -round2(reduction)

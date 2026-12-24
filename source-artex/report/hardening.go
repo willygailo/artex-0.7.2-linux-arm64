@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/hardening"
 )
 
 // TaskReportMeta supplies context for on-demand, paused/stopped, and final report snapshots.
@@ -106,13 +107,51 @@ func matchesDomain(f *db.DBFinding, keys []string) bool {
 	return false
 }
 
+func effectiveHardeningDomains() []domainMatcher {
+	packs, err := hardening.LoadPolicies(hardening.ResolvePoliciesDir())
+	if err != nil || len(packs) == 0 {
+		return hardeningDomains
+	}
+	out := make([]domainMatcher, 0, len(packs))
+	for _, p := range packs {
+		kwSeen := map[string]bool{}
+		var keys []string
+		rec := ""
+		for _, c := range p.Controls {
+			if rec == "" && strings.TrimSpace(c.Remediation) != "" {
+				rec = strings.TrimSpace(c.Remediation)
+			}
+			for _, kw := range c.Keywords {
+				k := strings.ToLower(strings.TrimSpace(kw))
+				if k != "" && !kwSeen[k] {
+					kwSeen[k] = true
+					keys = append(keys, k)
+				}
+			}
+		}
+		if len(keys) == 0 {
+			continue
+		}
+		if rec == "" {
+			rec = "Review and harden controls defined in policy pack " + p.Slug + "."
+		}
+		out = append(out, domainMatcher{name: p.Domain, keys: keys, rec: rec})
+	}
+	if len(out) == 0 {
+		return hardeningDomains
+	}
+	return out
+}
+
 // BuildHardeningScorecard computes a deterministic 0–100 hardening baseline score
-// across the 10 core enterprise domains defined in hardeningDomains from verified/confirmed findings.
+// across enterprise policy domains loaded from policies/hardening/*.yaml (falling
+// back to the built-in 10-domain list when policy files are unavailable).
 func BuildHardeningScorecard(fs []*db.DBFinding) HardeningScorecard {
-	domains := make([]HardeningDomainScore, 0, len(hardeningDomains))
+	activeDomains := effectiveHardeningDomains()
+	domains := make([]HardeningDomainScore, 0, len(activeDomains))
 	score := 100
 
-	for _, dm := range hardeningDomains {
+	for _, dm := range activeDomains {
 		ds := HardeningDomainScore{
 			Domain:         dm.name,
 			Status:         "pass",

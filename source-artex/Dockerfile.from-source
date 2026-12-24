@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 #
 # Full online/CI multi-stage ARTEX build from source (no .docker-staging/ needed).
-# Recommended for CI runners or hosts with fast internet. For fast local offline
-# builds, use source-artex/Dockerfile together with ./scripts/stage-tools.sh.
+# Achieves 1:1 Go tool parity (29 pinned binaries: 27 recon/OOB/JS tools + gobuster + govulncheck)
+# and shares scripts/docker-install-packs.sh + deploy/tool-pins.env with source-artex/Dockerfile.
 
 FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS web-builder
 WORKDIR /src/web
@@ -28,226 +28,185 @@ RUN CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" \
 FROM --platform=$BUILDPLATFORM golang:1.26.3-bookworm AS tools-builder
 ARG TARGETOS=linux
 ARG TARGETARCH
-ENV CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" GOBIN=/tools/bin
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /tools/bin /tools/opt \
-    && go install -ldflags "-s -w" github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest \
-    && go install -ldflags "-s -w" github.com/projectdiscovery/httpx/cmd/httpx@latest \
-    && go install -ldflags "-s -w" github.com/projectdiscovery/dnsx/cmd/dnsx@latest \
-    && go install -ldflags "-s -w" github.com/projectdiscovery/katana/cmd/katana@latest \
-    && go install -ldflags "-s -w" github.com/ffuf/ffuf/v2@latest \
-    && go install -ldflags "-s -w" github.com/hahwul/dalfox/v2@latest \
-    && go install -ldflags "-s -w" github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest \
-    && for b in subfinder httpx dnsx katana ffuf dalfox nuclei; do \
-         [ -f "/tools/bin/${b}" ] || mv "/go/bin/${TARGETOS}_${TARGETARCH}/${b}" "/tools/bin/${b}"; \
-       done \
-    && git clone --depth 1 https://github.com/projectdiscovery/nuclei-templates.git /tools/opt/nuclei-templates \
-    && rm -rf /tools/opt/nuclei-templates/.git \
-    && git clone --depth 1 https://github.com/sqlmapproject/sqlmap.git /tools/opt/sqlmap \
-    && rm -rf /tools/opt/sqlmap/.git
+# GOTOOLCHAIN=auto allows pinned tools requiring Go 1.27 (e.g., httpx/katana/ffuf/tlsx) to compile cleanly.
+ENV CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" GOBIN=/tools/bin GOTOOLCHAIN=auto
+RUN --mount=type=bind,source=deploy/tool-pins.env,target=/tmp/tool-pins.env,ro \
+    set -eux; \
+    apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*; \
+    mkdir -p /tools/bin /tools/opt; \
+    # Load pinned commit SHAs & versions
+    . /tmp/tool-pins.env; \
+    for spec in \
+      "github.com/projectdiscovery/subfinder/v2/cmd/subfinder@v2.17.0" \
+      "github.com/projectdiscovery/httpx/cmd/httpx@v1.13.1" \
+      "github.com/projectdiscovery/dnsx/cmd/dnsx@v1.3.1" \
+      "github.com/projectdiscovery/katana/cmd/katana@v1.9.0" \
+      "github.com/ffuf/ffuf/v2@v2.3.0" \
+      "github.com/hahwul/dalfox/v2@v2.13.1" \
+      "github.com/projectdiscovery/nuclei/v3/cmd/nuclei@v3.11.1" \
+      "github.com/projectdiscovery/tlsx/cmd/tlsx@v1.5.0" \
+      "github.com/projectdiscovery/naabu/v2/cmd/naabu@v2.8.0" \
+      "github.com/projectdiscovery/cdncheck/cmd/cdncheck@v1.4.0" \
+      "github.com/projectdiscovery/mapcidr/cmd/mapcidr@v1.1.97" \
+      "github.com/projectdiscovery/asnmap/cmd/asnmap@v1.2.0" \
+      "github.com/projectdiscovery/alterx/cmd/alterx@v0.1.0" \
+      "github.com/projectdiscovery/urlfinder/cmd/urlfinder@v0.0.3" \
+      "github.com/projectdiscovery/interactsh/cmd/interactsh-client@v1.4.1" \
+      "github.com/lc/gau/v2/cmd/gau@v2.2.4" \
+      "github.com/tomnomnom/waybackurls@v0.1.0" \
+      "github.com/tomnomnom/assetfinder@v0.1.1" \
+      "github.com/jaeles-project/gospider@v1.1.6" \
+      "github.com/hakluke/hakrawler@v0.0.0-20260805040537-52a16fe61bd1" \
+      "github.com/BishopFox/jsluice/cmd/jsluice@v0.0.0-20240110145140-0ddfab153e06" \
+      "github.com/tomnomnom/qsreplace@v0.0.3" \
+      "github.com/tomnomnom/unfurl@v0.4.3" \
+      "github.com/tomnomnom/anew@v0.1.1" \
+      "github.com/PentestPad/subzy@v1.2.1" \
+      "github.com/edoardottt/favirecon/cmd/favirecon@v1.1.0" \
+      "github.com/brosck/mantra@v0.0.0-20260312130105-6026816210df" \
+      "github.com/OJ/gobuster/v3@${GOBUSTER_VERSION}" \
+      "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"; do \
+      go install -ldflags "-s -w" "$spec"; \
+    done; \
+    if [ -d "/go/bin/${TARGETOS}_${TARGETARCH}" ]; then \
+      mv "/go/bin/${TARGETOS}_${TARGETARCH}/"* /tools/bin/; \
+    fi; \
+    clone_pinned() { \
+      dest="$1"; url="$2"; sha="$3"; \
+      mkdir -p "$dest"; \
+      git init "$dest" >/dev/null; \
+      git -C "$dest" remote add origin "$url"; \
+      git -C "$dest" fetch --depth 1 origin "$sha"; \
+      git -C "$dest" checkout --detach FETCH_HEAD; \
+      rm -rf "${dest}/.git"; \
+    }; \
+    clone_pinned /tools/opt/nuclei-templates https://github.com/projectdiscovery/nuclei-templates.git "${NUCLEI_TEMPLATES_COMMIT}"; \
+    clone_pinned /tools/opt/sqlmap           https://github.com/sqlmapproject/sqlmap.git              "${SQLMAP_COMMIT}"
 
 FROM python:3.12-slim-bookworm
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-RUN export DEBIAN_FRONTEND=noninteractive && apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates ripgrep curl wget jq unzip dnsutils iputils-ping netcat-openbsd whois nmap openssl \
-    && for pkg in sslscan dnsrecon wafw00f whatweb gobuster arjun; do \
-         apt-cache show "$pkg" >/dev/null 2>&1 && apt-get install -y --no-install-recommends "$pkg" || true; \
-       done \
-    && rm -rf /var/lib/apt/lists/*
+ARG ARTEX_VERSION=0.3.15-unified
+LABEL org.opencontainers.image.title="ARTEX Unified (from-source)" \
+      org.opencontainers.image.version="${ARTEX_VERSION}"
+
+RUN set -eux; \
+    export DEBIAN_FRONTEND=noninteractive; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      ca-certificates ripgrep curl wget jq unzip binutils \
+      dnsutils iputils-ping netcat-openbsd whois nmap openssl; \
+    for pkg in sslscan whatweb; do \
+      if apt-cache show "$pkg" >/dev/null 2>&1; then \
+        apt-get install -y --no-install-recommends "$pkg" || echo "WARN: skipped $pkg"; \
+      else \
+        echo "SKIP (not in base apt repos): $pkg"; \
+      fi; \
+    done; \
+    rm -rf /var/lib/apt/lists/*
+
 COPY --from=tools-builder /tools/bin/ /usr/local/bin/
 COPY --from=tools-builder /tools/opt/ /opt/
 RUN chmod 0755 /usr/local/bin/* && chmod -R a+rX /opt/nuclei-templates /opt/sqlmap \
     && printf '#!/bin/sh\nexec python3 /opt/sqlmap/sqlmap.py "$@"\n' > /usr/local/bin/sqlmap \
     && chmod 0755 /usr/local/bin/sqlmap
 
-# Optional origin-IP exposure tools (pinned commits).
+# Shared fail-closed tool-pack configuration (defaults live in deploy/tool-pins.env).
+ARG REQUIRE_TOOL_SHA256=1
+ARG INSTALL_WEB_RECON_TOOLS=1
 ARG INSTALL_ORIGIN_IP_TOOLS=0
-ARG OIB_COMMIT=dbe728cb5062bc391f6f8fdc883f50d938836fbc
-ARG ZANO_COMMIT=31d2b59a95d0c6522da85ed431f15d8c6b8efa73
-ARG CLOUDRIP_COMMIT=5bd7d54a6976e86bcb5a816886b2b8432a81967c
-ARG CLOAK_COMMIT=2c6faf649170b194e12915c657d9c7ad8c7b6add
-RUN set -eux; \
-    if [ "${INSTALL_ORIGIN_IP_TOOLS}" = "1" ]; then \
-      export DEBIAN_FRONTEND=noninteractive; \
-      apt-get update && apt-get install -y --no-install-recommends git; \
-      python3 -m venv /opt/origin-venv; \
-      /opt/origin-venv/bin/pip install --no-cache-dir --default-timeout=120 --retries 5 \
-        requests dnspython colorama pyfiglet tqdm ipwhois prettytable beautifulsoup4 cryptography; \
-      mkdir -p /opt/origin-tools; \
-      clone_pinned() { \
-        name="$1"; url="$2"; sha="$3"; \
-        git init "/opt/origin-tools/${name}"; \
-        git -C "/opt/origin-tools/${name}" remote add origin "$url"; \
-        git -C "/opt/origin-tools/${name}" fetch --depth 1 origin "$sha"; \
-        git -C "/opt/origin-tools/${name}" checkout --detach FETCH_HEAD; \
-        rm -rf "/opt/origin-tools/${name}/.git"; \
-      }; \
-      clone_pinned origin-ip-bypass https://github.com/MalikHamza7/Origin-Ip-Bypass.git "${OIB_COMMIT}"; \
-      clone_pinned zano-cfleak      https://github.com/zanosecurity/Zano-CFLeak.git     "${ZANO_COMMIT}"; \
-      clone_pinned cloudrip         https://github.com/moscovium-mc/CloudRip.git        "${CLOUDRIP_COMMIT}"; \
-      clone_pinned cloakquest3r     https://github.com/spyboy-productions/CloakQuest3r.git "${CLOAK_COMMIT}"; \
-      chmod -R a+rX /opt/origin-venv /opt/origin-tools; \
-      printf '#!/bin/sh\nexec /opt/origin-venv/bin/python /opt/origin-tools/zano-cfleak/zanocfleak.py "$@"\n' > /usr/local/bin/zano-cfleak; \
-      printf '#!/bin/sh\nexec /opt/origin-venv/bin/python /opt/origin-tools/cloudrip/cloudrip.py "$@"\n' > /usr/local/bin/cloudrip; \
-      printf '#!/bin/sh\nexec /opt/origin-venv/bin/python /opt/origin-tools/cloakquest3r/cloakquest3r.py "$@"\n' > /usr/local/bin/cloakquest3r; \
-      printf '#!/bin/sh\nexec /opt/origin-venv/bin/python /opt/origin-tools/origin-ip-bypass/main.py "$@"\n' > /usr/local/bin/origin-ip-bypass; \
-      chmod 0755 /usr/local/bin/zano-cfleak /usr/local/bin/cloudrip /usr/local/bin/cloakquest3r /usr/local/bin/origin-ip-bypass; \
-      apt-get purge -y --auto-remove git || true; \
-      rm -rf /var/lib/apt/lists/*; \
-    fi
-
-# Optional bbot install.
 ARG INCLUDE_BBOT=0
-RUN set -eux; \
-    if [ "${INCLUDE_BBOT}" = "1" ]; then \
-      python3 -m venv /opt/bbot; \
-      /opt/bbot/bin/pip install --no-cache-dir --default-timeout=120 --retries 5 bbot; \
-      ln -sf /opt/bbot/bin/bbot /usr/local/bin/bbot; \
-      chmod -R a+rX /opt/bbot; \
-    fi
-
-# Optional skill tools (gitleaks, trufflehog, feroxbuster, testssl.sh).
-ARG REQUIRE_TOOL_SHA256=0
 ARG INSTALL_SKILL_TOOLS=0
-ARG GITLEAKS_VERSION=8.24.2
-ARG GITLEAKS_SHA256=""
-ARG TRUFFLEHOG_VERSION=3.88.14
-ARG TRUFFLEHOG_SHA256=""
-ARG FEROXBUSTER_VERSION=2.11.0
-ARG FEROXBUSTER_SHA256=""
-ARG TESTSSL_VERSION=3.2.5
-ARG TESTSSL_SHA256=""
-RUN set -eux; \
-    if [ "${INSTALL_SKILL_TOOLS}" = "1" ]; then \
-      export DEBIAN_FRONTEND=noninteractive; \
-      apt-get update && apt-get install -y --no-install-recommends bsdmainutils procps; \
-      verify_sha() { f="$1"; expected="$2"; if [ -n "$expected" ]; then echo "${expected}  ${f}" | sha256sum -c -; elif [ "${REQUIRE_TOOL_SHA256}" = "1" ]; then echo "ERROR: missing required SHA256 for ${f}" >&2; exit 1; fi; }; \
-      arch="$(uname -m)"; \
-      case "$arch" in \
-        x86_64)  gl_arch="x64"; th_arch="amd64"; fb_arch="x86_64" ;; \
-        aarch64) gl_arch="arm64"; th_arch="arm64"; fb_arch="aarch64" ;; \
-        *) echo "Unsupported arch: $arch" >&2; exit 1 ;; \
-      esac; \
-      curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_${gl_arch}.tar.gz" -o /tmp/gitleaks.tgz; \
-      verify_sha /tmp/gitleaks.tgz "${GITLEAKS_SHA256}"; \
-      tar -xzf /tmp/gitleaks.tgz -C /usr/local/bin gitleaks && chmod 0755 /usr/local/bin/gitleaks && rm -f /tmp/gitleaks.tgz; \
-      curl -fsSL "https://github.com/trufflesecurity/trufflehog/releases/download/v${TRUFFLEHOG_VERSION}/trufflehog_${TRUFFLEHOG_VERSION}_linux_${th_arch}.tar.gz" -o /tmp/trufflehog.tgz; \
-      verify_sha /tmp/trufflehog.tgz "${TRUFFLEHOG_SHA256}"; \
-      tar -xzf /tmp/trufflehog.tgz -C /usr/local/bin trufflehog && chmod 0755 /usr/local/bin/trufflehog && rm -f /tmp/trufflehog.tgz; \
-      curl -fsSL "https://github.com/epi052/feroxbuster/releases/download/v${FEROXBUSTER_VERSION}/${fb_arch}-linux-feroxbuster.zip" -o /tmp/ferox.zip; \
-      verify_sha /tmp/ferox.zip "${FEROXBUSTER_SHA256}"; \
-      unzip -o /tmp/ferox.zip -d /usr/local/bin feroxbuster && chmod 0755 /usr/local/bin/feroxbuster && rm -f /tmp/ferox.zip; \
-      curl -fsSL "https://github.com/testssl/testssl.sh/archive/refs/tags/v${TESTSSL_VERSION}.tar.gz" -o /tmp/testssl.tgz; \
-      verify_sha /tmp/testssl.tgz "${TESTSSL_SHA256}"; \
-      rm -rf /opt/testssl.sh && mkdir -p /opt/testssl.sh; \
-      tar -xzf /tmp/testssl.tgz --strip-components=1 -C /opt/testssl.sh && rm -f /tmp/testssl.tgz; \
-      chmod -R a+rX /opt/testssl.sh && chmod 0755 /opt/testssl.sh/testssl.sh; \
-      ln -sf /opt/testssl.sh/testssl.sh /usr/local/bin/testssl.sh; \
-      ln -sf /opt/testssl.sh/testssl.sh /usr/local/bin/testssl; \
-      rm -rf /var/lib/apt/lists/*; \
-    fi
-
-# Optional DevSecOps tools (trivy, syft, semgrep).
 ARG INSTALL_DEVSECOPS_TOOLS=0
-ARG TRIVY_VERSION=0.77.0
-ARG TRIVY_SHA256=""
-ARG SYFT_VERSION=1.20.0
-ARG SYFT_SHA256=""
-RUN set -eux; \
-    if [ "${INSTALL_DEVSECOPS_TOOLS}" = "1" ]; then \
-      verify_sha() { f="$1"; expected="$2"; if [ -n "$expected" ]; then echo "${expected}  ${f}" | sha256sum -c -; elif [ "${REQUIRE_TOOL_SHA256}" = "1" ]; then echo "ERROR: missing required SHA256 for ${f}" >&2; exit 1; fi; }; \
-      arch="$(uname -m)"; \
-      case "$arch" in \
-        x86_64)  tv_arch="64bit"; sy_arch="amd64" ;; \
-        aarch64) tv_arch="ARM64"; sy_arch="arm64" ;; \
-        *) echo "Unsupported arch: $arch" >&2; exit 1 ;; \
-      esac; \
-      curl -fsSL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-${tv_arch}.tar.gz" -o /tmp/trivy.tgz; \
-      verify_sha /tmp/trivy.tgz "${TRIVY_SHA256}"; \
-      tar -xzf /tmp/trivy.tgz -C /usr/local/bin trivy && chmod 0755 /usr/local/bin/trivy && rm -f /tmp/trivy.tgz; \
-      curl -fsSL "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_${sy_arch}.tar.gz" -o /tmp/syft.tgz; \
-      verify_sha /tmp/syft.tgz "${SYFT_SHA256}"; \
-      tar -xzf /tmp/syft.tgz -C /usr/local/bin syft && chmod 0755 /usr/local/bin/syft && rm -f /tmp/syft.tgz; \
-      python3 -m venv /opt/semgrep; \
-      /opt/semgrep/bin/pip install --no-cache-dir --default-timeout=120 --retries 5 semgrep; \
-      ln -sf /opt/semgrep/bin/semgrep /usr/local/bin/semgrep; \
-      chmod -R a+rX /opt/semgrep; \
-    fi
-
-# Optional Cloud/IaC/API tools (checkov, osv-scanner, grpcurl, websocat).
 ARG INSTALL_CLOUD_IAC_TOOLS=0
-ARG OSV_SCANNER_VERSION=1.9.2
-ARG OSV_SCANNER_SHA256=""
-ARG GRPCURL_VERSION=1.9.2
-ARG GRPCURL_SHA256=""
-ARG WEBSOCAT_VERSION=1.14.0
-ARG WEBSOCAT_SHA256=""
-RUN set -eux; \
-    if [ "${INSTALL_CLOUD_IAC_TOOLS}" = "1" ]; then \
-      verify_sha() { f="$1"; expected="$2"; if [ -n "$expected" ]; then echo "${expected}  ${f}" | sha256sum -c -; elif [ "${REQUIRE_TOOL_SHA256}" = "1" ]; then echo "ERROR: missing required SHA256 for ${f}" >&2; exit 1; fi; }; \
-      arch="$(uname -m)"; \
-      case "$arch" in \
-        x86_64)  osv_arch="amd64"; grpc_arch="x86_64"; ws_file="websocat.x86_64-unknown-linux-musl" ;; \
-        aarch64) osv_arch="arm64"; grpc_arch="arm64";  ws_file="websocat_max.aarch64-unknown-linux-musl" ;; \
-        *) echo "Unsupported arch: $arch" >&2; exit 1 ;; \
-      esac; \
-      curl -fsSL "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_${osv_arch}" -o /tmp/osv-scanner; \
-      verify_sha /tmp/osv-scanner "${OSV_SCANNER_SHA256}"; \
-      install -m 0755 /tmp/osv-scanner /usr/local/bin/osv-scanner && rm -f /tmp/osv-scanner; \
-      curl -fsSL "https://github.com/fullstorydev/grpcurl/releases/download/v${GRPCURL_VERSION}/grpcurl_${GRPCURL_VERSION}_linux_${grpc_arch}.tar.gz" -o /tmp/grpcurl.tgz; \
-      verify_sha /tmp/grpcurl.tgz "${GRPCURL_SHA256}"; \
-      tar -xzf /tmp/grpcurl.tgz -C /usr/local/bin grpcurl && chmod 0755 /usr/local/bin/grpcurl && rm -f /tmp/grpcurl.tgz; \
-      curl -fsSL "https://github.com/vi/websocat/releases/download/v${WEBSOCAT_VERSION}/${ws_file}" -o /tmp/websocat; \
-      verify_sha /tmp/websocat "${WEBSOCAT_SHA256}"; \
-      install -m 0755 /tmp/websocat /usr/local/bin/websocat && rm -f /tmp/websocat; \
-      python3 -m venv /opt/checkov; \
-      /opt/checkov/bin/pip install --no-cache-dir --default-timeout=120 --retries 5 checkov; \
-      ln -sf /opt/checkov/bin/checkov /usr/local/bin/checkov; \
-      chmod -R a+rX /opt/checkov; \
-    fi
-
-# Optional CVE / SBOM / ecosystem audit pack (grype, pip-audit).
 ARG INSTALL_CVE_TOOLS=0
-ARG GRYPE_VERSION=0.90.0
+ARG INSTALL_REDTEAM_API_PACK=0
+ARG INSTALL_CICD_IAC_PACK=0
+
+ARG GITLEAKS_SHA256=""
+ARG TRUFFLEHOG_SHA256=""
+ARG FEROXBUSTER_SHA256=""
+ARG TESTSSL_SHA256=""
+ARG TRIVY_SHA256=""
+ARG SYFT_SHA256=""
+ARG OSV_SCANNER_SHA256=""
+ARG GRPCURL_SHA256=""
+ARG WEBSOCAT_SHA256=""
 ARG GRYPE_SHA256=""
-RUN set -eux; \
-    if [ "${INSTALL_CVE_TOOLS}" = "1" ]; then \
-      verify_sha() { f="$1"; expected="$2"; if [ -n "$expected" ]; then echo "${expected}  ${f}" | sha256sum -c -; elif [ "${REQUIRE_TOOL_SHA256}" = "1" ]; then echo "ERROR: missing required SHA256 for ${f}" >&2; exit 1; fi; }; \
-      arch="$(uname -m)"; \
-      case "$arch" in \
-        x86_64)  gr_arch="amd64" ;; \
-        aarch64) gr_arch="arm64" ;; \
-        *) echo "Unsupported arch: $arch" >&2; exit 1 ;; \
-      esac; \
-      curl -fsSL "https://github.com/anchore/grype/releases/download/v${GRYPE_VERSION}/grype_${GRYPE_VERSION}_linux_${gr_arch}.tar.gz" -o /tmp/grype.tgz; \
-      verify_sha /tmp/grype.tgz "${GRYPE_SHA256}"; \
-      tar -xzf /tmp/grype.tgz -C /usr/local/bin grype && chmod 0755 /usr/local/bin/grype && rm -f /tmp/grype.tgz; \
-      python3 -m venv /opt/pip-audit; \
-      /opt/pip-audit/bin/pip install --no-cache-dir --default-timeout=120 --retries 5 pip-audit; \
-      ln -sf /opt/pip-audit/bin/pip-audit /usr/local/bin/pip-audit; \
-      chmod -R a+rX /opt/pip-audit; \
+ARG KITERUNNER_SHA256=""
+ARG ACTIONLINT_SHA256=""
+ARG ZIZMOR_SHA256=""
+ARG HADOLINT_SHA256=""
+ARG CONFTEST_SHA256=""
+ARG COSIGN_SHA256=""
+ARG YQ_SHA256=""
+
+RUN --mount=type=bind,source=scripts/docker-install-packs.sh,target=/tmp/docker-install-packs.sh,ro \
+    --mount=type=bind,source=deploy/tool-pins.env,target=/tmp/tool-pins.env,ro \
+    set -eux; \
+    packs=""; \
+    [ "${INSTALL_WEB_RECON_TOOLS}" = "1" ]  && packs="${packs} web-recon"; \
+    [ "${INSTALL_ORIGIN_IP_TOOLS}" = "1" ]  && packs="${packs} origin-ip"; \
+    [ "${INCLUDE_BBOT}" = "1" ]             && packs="${packs} bbot"; \
+    [ "${INSTALL_SKILL_TOOLS}" = "1" ]      && packs="${packs} skill"; \
+    [ "${INSTALL_DEVSECOPS_TOOLS}" = "1" ]  && packs="${packs} devsecops"; \
+    [ "${INSTALL_CLOUD_IAC_TOOLS}" = "1" ]  && packs="${packs} cloud-iac"; \
+    [ "${INSTALL_CVE_TOOLS}" = "1" ]        && packs="${packs} cve"; \
+    [ "${INSTALL_REDTEAM_API_PACK}" = "1" ] && packs="${packs} redteam-api"; \
+    [ "${INSTALL_CICD_IAC_PACK}" = "1" ]    && packs="${packs} cicd-iac"; \
+    if [ -n "${packs}" ]; then \
+      REQUIRE_TOOL_SHA256="${REQUIRE_TOOL_SHA256}" \
+      GITLEAKS_SHA256="${GITLEAKS_SHA256}" \
+      TRUFFLEHOG_SHA256="${TRUFFLEHOG_SHA256}" \
+      FEROXBUSTER_SHA256="${FEROXBUSTER_SHA256}" \
+      TESTSSL_SHA256="${TESTSSL_SHA256}" \
+      TRIVY_SHA256="${TRIVY_SHA256}" \
+      SYFT_SHA256="${SYFT_SHA256}" \
+      OSV_SCANNER_SHA256="${OSV_SCANNER_SHA256}" \
+      GRPCURL_SHA256="${GRPCURL_SHA256}" \
+      WEBSOCAT_SHA256="${WEBSOCAT_SHA256}" \
+      GRYPE_SHA256="${GRYPE_SHA256}" \
+      KITERUNNER_SHA256="${KITERUNNER_SHA256}" \
+      ACTIONLINT_SHA256="${ACTIONLINT_SHA256}" \
+      ZIZMOR_SHA256="${ZIZMOR_SHA256}" \
+      HADOLINT_SHA256="${HADOLINT_SHA256}" \
+      CONFTEST_SHA256="${CONFTEST_SHA256}" \
+      COSIGN_SHA256="${COSIGN_SHA256}" \
+      YQ_SHA256="${YQ_SHA256}" \
+      bash /tmp/docker-install-packs.sh --pins /tmp/tool-pins.env ${packs}; \
     fi
 
-# Smoke-check helper verifying binaries, templates, wordlists, and skills.
+# Smoke-check helper verifying core, parity, and optional packs grouped by tier.
 RUN cat <<'EOF' > /usr/local/bin/artex-toolcheck
 #!/bin/sh
 set -u
+check_group() {
+  label="$1"; shift
+  echo "--- ${label} ---"
+  for c in "$@"; do
+    if command -v "$c" >/dev/null 2>&1; then
+      printf "  [OK]      %-18s %s\n" "$c" "$(command -v "$c")"
+    else
+      printf "  [MISSING] %-18s\n" "$c"
+    fi
+  done
+}
 echo "=== ARTEX Unified Tool Check (from-source) ==="
 echo "arch: $(uname -m) | uid: $(id -u)"
-for c in curl openssl jq whois dig host nmap httpx nuclei ffuf katana subfinder dnsx \
-         tlsx naabu cdncheck mapcidr asnmap alterx urlfinder interactsh-client \
-         gau waybackurls assetfinder gospider hakrawler jsluice qsreplace unfurl anew \
-         subzy favirecon mantra sslscan dnsrecon wafw00f whatweb gobuster arjun \
-         sqlmap dalfox rg python3 bbot gitleaks trufflehog feroxbuster testssl.sh trivy syft semgrep \
-         checkov osv-scanner grpcurl websocat grype pip-audit govulncheck \
-         zano-cfleak cloudrip cloakquest3r origin-ip-bypass; do
-  if command -v "$c" >/dev/null 2>&1; then
-    printf "  [OK]      %-18s %s\n" "$c" "$(command -v "$c")"
-  else
-    printf "  [MISSING] %-18s\n" "$c"
-  fi
-done
-echo "=== Templates / Wordlists / Skills ==="
+check_group "Tier A: Core & Go Parity" \
+  curl openssl jq whois dig host nmap strings rg python3 \
+  httpx nuclei ffuf katana subfinder dnsx tlsx naabu cdncheck mapcidr asnmap \
+  alterx urlfinder interactsh-client gau waybackurls assetfinder gospider \
+  hakrawler jsluice qsreplace unfurl anew subzy favirecon mantra \
+  gobuster govulncheck arjun wafw00f dnsrecon sqlmap dalfox sslscan whatweb
+check_group "Tier B: Red Team API/TLS/Auth Pack (optional)" \
+  kr jwt_tool sslyze schemathesis dirsearch
+check_group "Tier C: CI/CD & IaC Audit Pack (optional)" \
+  actionlint zizmor hadolint conftest cosign yq
+check_group "Tier D: Existing Optional Packs" \
+  bbot gitleaks trufflehog feroxbuster testssl.sh trivy syft semgrep \
+  checkov osv-scanner grpcurl websocat grype pip-audit \
+  zano-cfleak cloudrip cloakquest3r origin-ip-bypass
+echo "--- Templates / Wordlists / Skills / Policies ---"
 if [ -d /opt/nuclei-templates ]; then echo "  [OK] /opt/nuclei-templates"; else echo "  [MISSING] /opt/nuclei-templates"; fi
 if [ -d /opt/wordlists ]; then echo "  [OK] /opt/wordlists ($(ls -1 /opt/wordlists | wc -l) entries)"; else echo "  [MISSING] /opt/wordlists"; fi
 if [ -d /app/skills ]; then echo "  [OK] /app/skills ($(find /app/skills -mindepth 2 -maxdepth 2 -name SKILL.md | wc -l) skills)"; else echo "  [MISSING] /app/skills"; fi

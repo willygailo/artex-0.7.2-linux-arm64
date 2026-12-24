@@ -42,10 +42,17 @@ func ComputeProofGrade(f *DBFinding) string {
 	hasRepro := strings.TrimSpace(f.PoCCommand) != "" || strings.TrimSpace(f.PoCSteps) != ""
 	hasFileLine := strings.Contains(observed, ":") && (strings.Contains(observed, "/") || strings.Contains(observed, ".go") || strings.Contains(observed, ".py") || strings.Contains(observed, ".js") || strings.Contains(observed, ".ts") || strings.Contains(observed, ".yml") || strings.Contains(observed, ".yaml") || strings.Contains(observed, ".tf") || strings.Contains(observed, ".env"))
 
-	if hasConcreteOutput && hasTrafficProof {
-		return ProofGradeStrong
+	if strings.EqualFold(f.VerificationState, "refuted") || strings.EqualFold(f.VerificationState, "false_positive") {
+		return ProofGradeWeak
 	}
-	if hasConcreteOutput && strings.EqualFold(f.VerificationState, "confirmed") && hasRepro {
+	isConfirmed := strings.EqualFold(f.VerificationState, "confirmed")
+	if hasConcreteOutput && hasTrafficProof {
+		if isConfirmed {
+			return ProofGradeStrong
+		}
+		return ProofGradeModerate
+	}
+	if hasConcreteOutput && isConfirmed && hasRepro {
 		return ProofGradeStrong
 	}
 	if hasConcreteOutput && (hasRepro || hasFileLine || len(f.TrafficBindings) > 0) {
@@ -55,13 +62,18 @@ func ComputeProofGrade(f *DBFinding) string {
 }
 
 // ComputeProofHash returns a deterministic SHA-256 hex digest over normalized
-// PoC proof fields and sorted traffic snapshot hashes for tamper-evident reports.
+// finding identity, verification state, PoC proof fields, and sorted traffic
+// snapshot hashes/IDs for tamper-evident reports.
 func ComputeProofHash(f *DBFinding) string {
 	if f == nil {
 		return ""
 	}
 	var parts []string
 	parts = append(parts,
+		strings.ToLower(strings.TrimSpace(f.Severity)),
+		strings.TrimSpace(f.Name),
+		strings.TrimSpace(f.VulnClass),
+		strings.ToLower(strings.TrimSpace(f.VerificationState)),
 		strings.TrimSpace(f.PoCSteps),
 		strings.TrimSpace(f.PoCCommand),
 		strings.TrimSpace(f.PoCBaseline),
@@ -70,7 +82,7 @@ func ComputeProofHash(f *DBFinding) string {
 	)
 	tHashes := make([]string, 0, len(f.TrafficBindings))
 	for _, b := range f.TrafficBindings {
-		tHashes = append(tHashes, b.Role+"|"+b.Snapshot.ReqHash+"|"+b.Snapshot.RespHash)
+		tHashes = append(tHashes, b.Role+"|"+b.Snapshot.URL+"|"+b.Snapshot.ReqHash+"|"+b.Snapshot.RespHash)
 	}
 	slices.Sort(tHashes)
 	parts = append(parts, tHashes...)

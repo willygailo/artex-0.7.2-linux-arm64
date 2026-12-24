@@ -10,6 +10,13 @@ import (
 
 var redactDisabledWarnOnce sync.Once
 
+// RedactSecretsEnabled reports whether outbound/report secret redaction is active.
+// Defaults to true; ARTEX_STRICT_SECURITY=1 forces redaction on even if
+// ARTEX_REDACT_SECRETS=0 is set.
+func RedactSecretsEnabled() bool {
+	return redactSecretsEnabled()
+}
+
 // redactSecretsEnabled reports whether outbound/report secret redaction is active.
 // Defaults to true; ARTEX_STRICT_SECURITY=1 forces redaction on even if
 // ARTEX_REDACT_SECRETS=0 is set.
@@ -47,10 +54,11 @@ var (
 	reSendGrid   = regexp.MustCompile(`\bSG\.[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{20,}\b`)
 	reTwilioKey  = regexp.MustCompile(`\bSK[0-9a-fA-F]{32}\b`)
 	reDBURI      = regexp.MustCompile(`(?i)\b((?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp|amqps)://[^:/\s@]+:)([^@\s"'` + "`" + `<>]+)(@)`)
-	reCookieHdr  = regexp.MustCompile(`(?im)^(\s*(?:Set-)?Cookie\s*:\s*[^=\r\n;]+=)([^\r\n;]+)`)
+	reCookieHdr  = regexp.MustCompile(`(?im)^(\s*(?:Set-)?Cookie\s*:\s*)([^\r\n]+)`)
+	reCookiePair = regexp.MustCompile(`([^=;\s]+=)([^;\r\n]+)`)
 	reJWT        = regexp.MustCompile(`\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b`)
-	reAuthHeader = regexp.MustCompile(`(?i)\b(Authorization\s*:\s*(?:Bearer|Basic)\s+)([A-Za-z0-9\-._~+/]+=*)`)
-	reQueryParam = regexp.MustCompile(`(?i)((?:api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|secret|password|passwd|pwd)=)([^&\s"'` + "`" + `<>]{6,})`)
+	reAuthHeader = regexp.MustCompile(`(?i)\b((?:Authorization\s*:\s*(?:Bearer|Basic|Digest|Token|AWS4-HMAC-SHA256)|X-API-Key\s*:|Api-Key\s*:)\s*)([^\r\n"']+)`)
+	reQueryParam = regexp.MustCompile(`(?i)((?:api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|id[_-]?token|refresh[_-]?token|secret|password|passwd|pwd|token|code|sig|signature|key)=)([^&\s"'` + "`" + `<>]+)`)
 )
 
 func redactToken(string) string {
@@ -88,7 +96,27 @@ func RedactSecrets(text string) string {
 		if len(parts) != 3 {
 			return m
 		}
-		return parts[1] + "[REDACTED]"
+		headerPrefix := parts[1]
+		body := parts[2]
+		isSetCookie := strings.HasPrefix(strings.ToLower(strings.TrimSpace(headerPrefix)), "set-cookie")
+		first := true
+		masked := reCookiePair.ReplaceAllStringFunc(body, func(pair string) string {
+			kv := reCookiePair.FindStringSubmatch(pair)
+			if len(kv) != 3 {
+				return pair
+			}
+			// On Set-Cookie, preserve non-secret cookie attributes (Path, Domain, SameSite, Expires, Max-Age).
+			if isSetCookie && !first {
+				attr := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(kv[1]), "="))
+				switch attr {
+				case "path", "domain", "samesite", "expires", "max-age", "priority":
+					return pair
+				}
+			}
+			first = false
+			return kv[1] + "[REDACTED]"
+		})
+		return headerPrefix + masked
 	})
 	out = reAuthHeader.ReplaceAllStringFunc(out, func(m string) string {
 		parts := reAuthHeader.FindStringSubmatch(m)

@@ -175,7 +175,7 @@ type Traffic struct {
 // Open initializes the traffic tree, blob store and SQLite index under dir.
 func Open(dir, addr string) (*Traffic, error) {
 	for _, d := range []string{dir, filepath.Join(dir, "_index"), filepath.Join(dir, "_blobs"), filepath.Join(dir, "_ca")} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
+		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err
 		}
 	}
@@ -223,8 +223,15 @@ func Open(dir, addr string) (*Traffic, error) {
 	// can't intercept without breaking (see maybePassthrough). Those are tunneled
 	// transparently so the request still reaches the target instead of being killed.
 	p.SetShouldInterceptRule(func(req *http.Request) bool {
-		_, tunnel := t.pass.Load(hostOnly(req.Host))
-		return !tunnel
+		h := hostOnly(req.Host)
+		if v, ok := t.pass.Load(h); ok {
+			if exp, isTime := v.(time.Time); isTime && time.Now().After(exp) {
+				t.pass.Delete(h)
+				return true
+			}
+			return false
+		}
+		return true
 	})
 	p.AddAddon(&sink{t: t})
 	t.proxy = p
@@ -413,8 +420,11 @@ func (t *Traffic) maybePassthrough(f *mproxy.Flow, err error) {
 	if host == "" {
 		return
 	}
-	if _, loaded := t.pass.LoadOrStore(host, struct{}{}); !loaded {
-		log.Printf("[traffic] MITM error with %s; switching to transparent passthrough (future requests connect directly without recording): %v", host, err)
+	// Expire transparent passthrough entries after 30 minutes so transient quirks
+	// cannot permanently disable MITM traffic recording for a host.
+	exp := time.Now().Add(30 * time.Minute)
+	if _, loaded := t.pass.LoadOrStore(host, exp); !loaded {
+		log.Printf("[traffic] MITM error with %s; switching to transparent passthrough for 30m: %v", host, err)
 	}
 }
 
@@ -443,7 +453,7 @@ func (t *Traffic) record(f *mproxy.Flow) {
 	tmpl := db.TemplatePath(f.Request.URL.EscapedPath())
 	n := t.seq.Add(1)
 	now := time.Now()
-	id := fmt.Sprintf("%d-%04d", now.Unix(), n%10000)
+	id := fmt.Sprintf("%d-%d-%04d", now.Unix(), now.UnixNano()%1_000_000_000, n%10000)
 
 	ct := f.Response.Header.Get("Content-Type")
 	url := f.Request.URL.String()

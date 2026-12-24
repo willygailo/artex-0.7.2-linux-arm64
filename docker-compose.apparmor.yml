@@ -1,0 +1,10 @@
+# Optional AppArmor overlay for the non-root ARTEX container (UID 10001).
+# Prerequisite on Linux host:
+#   sudo bash ./scripts/load-apparmor.sh
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.apparmor.yml up -d
+
+services:
+  artex:
+    security_opt:
+      - "apparmor=artex-container"

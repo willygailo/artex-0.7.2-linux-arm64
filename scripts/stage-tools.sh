@@ -80,10 +80,13 @@ CANDIDATES=(
   "$HOME/go/bin/subzy"
   "$HOME/go/bin/favirecon"
   "$HOME/go/bin/mantra"
+  "$HOME/go/bin/gobuster"
+  "$HOME/go/bin/govulncheck"
 )
 
 copied=0
 missing=0
+missing_names=()
 for src in "${CANDIDATES[@]}"; do
   if [[ -e "$src" ]]; then
     cp -L "$src" "$STAGE/bin/"
@@ -91,9 +94,13 @@ for src in "${CANDIDATES[@]}"; do
     copied=$((copied + 1))
   else
     missing=$((missing + 1))
+    missing_names+=("$(basename "$src")")
   fi
 done
 echo "[stage] Binaries staged: ${copied} copied, ${missing} missing"
+if [[ "${#missing_names[@]}" -gt 0 ]]; then
+  echo "[stage] Missing local binaries: ${missing_names[*]}"
+fi
 
 if [[ -d "$HOME/nuclei-templates" ]]; then
   rm -rf "$STAGE/opt/nuclei-templates"

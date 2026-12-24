@@ -45,6 +45,15 @@
     {"signature": "alpine", "vendor": "alpinelinux", "product": "alpine_linux", "part": "o", "ecosystem": "Alpine", "category": "os"},
     {"signature": "red hat", "vendor": "redhat", "product": "enterprise_linux", "part": "o", "ecosystem": "Red Hat", "category": "os"},
     {"signature": "windows server", "vendor": "microsoft", "product": "windows_server", "part": "o", "ecosystem": "Windows", "category": "os"},
-    {"signature": "android", "vendor": "google", "product": "android", "part": "o", "ecosystem": "Android", "category": "os"}
+    {"signature": "android", "vendor": "google", "product": "android", "part": "o", "ecosystem": "Android", "category": "os"},
+    {"signature": "ollama", "vendor": "ollama", "product": "ollama", "part": "a", "ecosystem": "Go", "category": "ai_llm"},
+    {"signature": "vllm", "vendor": "vllm-project", "product": "vllm", "part": "a", "ecosystem": "PyPI", "category": "ai_llm"},
+    {"signature": "litellm", "vendor": "berriai", "product": "litellm", "part": "a", "ecosystem": "PyPI", "category": "ai_llm"},
+    {"signature": "kong", "vendor": "konghq", "product": "kong", "part": "a", "category": "api_gateway"},
+    {"signature": "keycloak", "vendor": "keycloak", "product": "keycloak", "part": "a", "ecosystem": "Maven", "category": "identity"},
+    {"signature": "harbor", "vendor": "goharbor", "product": "harbor", "part": "a", "ecosystem": "Go", "category": "container"},
+    {"signature": "argocd", "vendor": "argoproj", "product": "argo_cd", "part": "a", "ecosystem": "Go", "category": "cicd"},
+    {"signature": "minio", "vendor": "min", "product": "minio", "part": "a", "ecosystem": "Go", "category": "storage"},
+    {"signature": "supabase", "vendor": "supabase", "product": "supabase", "part": "a", "ecosystem": "npm", "category": "platform"}
   ]
 }

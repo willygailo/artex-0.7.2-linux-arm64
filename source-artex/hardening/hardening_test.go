@@ -11,8 +11,8 @@ func TestLoadAllTenPolicyPacks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadPolicies failed: %v", err)
 	}
-	if len(packs) != 10 {
-		t.Fatalf("expected 10 policy packs, got %d", len(packs))
+	if len(packs) < 13 {
+		t.Fatalf("expected >=13 policy packs, got %d", len(packs))
 	}
 	for _, p := range packs {
 		for _, c := range p.Controls {

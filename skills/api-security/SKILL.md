@@ -30,9 +30,8 @@ JWT (jwt_tool or manual):
 
 - [ ] `alg: none`: header rewritten, signature stripped.
 - [ ] key confusion: RS256 public key accepted as an HS256 secret.
-- [ ] weak HMAC secret: dictionary attack (`jwt_tool -C -d wordlist.txt`).
-- [ ] expired or tampered claims: `exp`, `iat`, `sub`, `role`.
-- [ ] `kid` injection: path traversal inside the key id.
+- [ ] `kid` injection: review `kid` handling statically or with benign non-destructive checks only.
+- [ ] weak HMAC secret: flag weak/default secret patterns from authorized source/config review only (never run dictionary cracking or brute force such as `jwt_tool -C -d` against live/production tokens).
 
 OAuth 2.0:
 
@@ -119,8 +118,8 @@ BFLA, function level:
 | Tool | Use | Notes |
 |---|---|---|
 | curl + jq | request replay and diffing | always available |
-| jwt_tool | JWT attack automation | pip-installable; verify before use |
-| ffuf, kiterunner | endpoint brute force | bundled lists at `/opt/wordlists/` in the image (`./wordlists/` locally): `common.txt` for content discovery, `api.txt` for API paths, `subdomains.txt` for vhost fuzz, `params.txt` for `?FUZZ=`; larger community tiers (`./wordlists/upstream/*.txt`) require an operator to run `wordlists/fetch-seclists.sh` (`--small`/`--medium`/`--full`) on the host beforehand — do not invoke `fetch-seclists.sh` from inside the container (`/opt/wordlists` is mounted read-only) |
+| jwt_tool | local JWT header/claim hygiene inspection (never brute force) | optional via `INSTALL_REDTEAM_API_PACK=1` (`/opt/jwt_tool/jwt_tool.py`, wrapper `/usr/local/bin/jwt_tool`) |
+| ffuf, kiterunner (`kr`), schemathesis | endpoint discovery & read-only OpenAPI schema validation | bundled lists at `/opt/wordlists/` in the image (`./wordlists/` locally): `common.txt` for content discovery, `api.txt` for API paths, `subdomains.txt` for vhost fuzz, `params.txt` for `?FUZZ=`; `kr` & `schemathesis` optional via `INSTALL_REDTEAM_API_PACK=1`; larger community tiers (`./wordlists/upstream/*.txt`) require running `wordlists/fetch-seclists.sh` on the host beforehand |
 | Burp Autorize, AuthMatrix | two-session authorization diffing | only where a Burp instance exists |
 
 The upstream playbook also names Vespasian, Entropy, Escape DAST, FireTail, and api.sh; treat those as references until verified in this environment, and prefer the manual checklists over unverified tooling.

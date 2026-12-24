@@ -113,14 +113,15 @@ var builtinPlaybooks = []PlaybookPreset{
 	},
 	{
 		Key:             "full_enterprise_swarm",
-		Name:            "Full Enterprise 15-Worker Swarm",
-		Standard:        "PTES + OWASP WSTG + NIST SP 800-115",
-		Description:     "Complete wave-gated Wave 0–6 autonomous Swarm across all 15 specialist roles: discovery, edge/cloud/IaC, web/API/auth/realtime, safe screening, auto-verification, purple-team mapping, and executive reporting.",
+		Name:            "Full Enterprise 17-Worker Swarm",
+		Standard:        "PTES + OWASP WSTG + NIST SP 800-115 + CVSS v4.0",
+		Description:     "Complete wave-gated Wave 0–6 autonomous Swarm across all 17 specialist roles: discovery, edge/cloud/IaC, web/API/auth/realtime, safe screening, CVE intel, auto-verification, purple-team mapping, remediation tracking, and executive reporting.",
 		RecommendedRoE:  "thorough",
 		SpecialistRoles: []string{
 			"osint_scope_worker", "recon_worker", "service_worker", "cloud_worker", "iac_k8s_worker",
 			"webapp_worker", "cms_worker", "auth_sso_worker", "realtime_api_worker", "browser_worker",
-			"nuclei_worker", "secrets_worker", "sast_worker", "verifier_worker", "purple_team_worker",
+			"nuclei_worker", "secrets_worker", "sast_worker", "cve_intel_worker", "verifier_worker",
+			"purple_team_worker", "remediation_worker",
 		},
 		Skills: []string{
 			"red-team-planner", "bbot-recon", "scopesentry", "dns-audit", "origin-ip-reveal", "network-service-recon",
@@ -129,9 +130,11 @@ var builtinPlaybooks = []PlaybookPreset{
 			"mobile-api-audit", "web-app-testing", "cms-framework-audit", "playwright-cli", "nuclei-scan",
 			"secrets-hygiene", "supply-chain-sbom", "kubernetes-container-audit", "iac-cloud-posture", "cicd-pipeline-audit",
 			"codeaudit", "gsc-sast", "third-party-code-review", "patch-diff", "finding-evidence",
+			"cve-intelligence", "cvss-epss-scoring", "vulnerability-correlation", "ecosystem-cve-audit",
+			"remediation-tracking", "detection-telemetry-audit", "llm-ai-mcp-audit",
 			"purple-team-validation", "executive-reporting",
 		},
-		GoalTemplate: "Run a complete Wave 0–6 authorized, non-destructive 15-specialist Swarm assessment of {target}. Use ingest_scan_output for scanner files, auto-verify all Critical/High findings, enrich with CWE/OWASP/CVSS/ATT&CK/detection guidance via purple_team_worker, and prepare executive Markdown/SARIF 2.1.0/HTML exports.",
+		GoalTemplate: "Run a complete Wave 0–6 authorized, non-destructive 17-specialist Swarm assessment of {target}. Use ingest_scan_output for scanner files, enrich CVEs/SBOMs via cve_intel_worker, auto-verify all Critical/High findings via verify_finding, enrich with CWE/OWASP/CVSS/ATT&CK/detection guidance via purple_team_worker, track patches via remediation_worker, and prepare executive Markdown/SARIF 2.1.0/HTML exports.",
 		Constraints:  "Strictly within scope and task_roe; non-destructive only; pause for operator approval on intrusive checks; mandatory secret redaction (ARTEX_REDACT_SECRETS=1); exclude edr-bypass-re.",
 		CoverageChecklist: []string{
 			"Wave 0: Scope, RoE, toolcheck & MCP preflight",

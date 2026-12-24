@@ -201,10 +201,16 @@ func (s *AssetStore) AddAgentScope(taskID int64, kind, value, reason, source str
 		if v == "" {
 			return ts, fmt.Errorf("invalid IP/CIDR: %s", value)
 		}
-		if _, _, err := net.ParseCIDR(v); err != nil {
+		ip, ipnet, err := net.ParseCIDR(v)
+		if err != nil {
 			return ts, fmt.Errorf("invalid IP/CIDR: %s", value)
 		}
-		ts.Net = v
+		if source == "agent" {
+			if err := validateAgentScopeCIDR(ip, ipnet); err != nil {
+				return ts, err
+			}
+		}
+		ts.Net = ipnet.String()
 	case "icp", "keyword":
 		parsed, err := ParseScopeInput(ScopeInput{Kind: kind, Value: value})
 		if err != nil {

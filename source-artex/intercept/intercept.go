@@ -79,7 +79,8 @@ func taskEmitFromCtx(ctx context.Context) func(db.Activity) {
 // compiledRule is an InterceptRule with the regex pre-compiled (nil for string rules).
 type compiledRule struct {
 	db.InterceptRule
-	re *regexp.Regexp
+	re       *regexp.Regexp
+	badRegex bool
 }
 
 // pendingManager tracks in-flight "ask" requests via per-request channels.
@@ -176,15 +177,22 @@ func (i *Interceptor) loadLocked() error {
 		if r.MatchType == "regex" {
 			re, err := regexp.Compile(r.Pattern)
 			if err != nil {
-				continue // skip rules with bad regex rather than crashing
+				// Fail closed on broken regex: convert to ask sentinel rule instead of silently skipping.
+				cr.badRegex = true
+				cr.Action = "ask"
+				if cr.Message == "" {
+					cr.Message = "Intercept rule has an invalid regex (" + r.Name + "); manual approval required"
+				}
+			} else {
+				cr.re = re
 			}
-			cr.re = re
 		}
 		out = append(out, cr)
 	}
 	i.cached = out
 
-	// Load enabled-tools set from settings, falling back to hard-coded defaults.
+	// Load enabled-tools set from settings, falling back to hard-coded defaults
+	// on missing OR malformed JSON (fail closed instead of disabling all interception).
 	val, ok, _ := i.db.GetSetting("intercept_enabled_tools")
 	if !ok {
 		m := make(map[string]bool, len(defaultEnabledTools))
@@ -195,7 +203,11 @@ func (i *Interceptor) loadLocked() error {
 	} else {
 		var names []string
 		if json.Unmarshal([]byte(val), &names) != nil {
-			i.enabledTools = map[string]bool{}
+			m := make(map[string]bool, len(defaultEnabledTools))
+			for _, n := range defaultEnabledTools {
+				m[n] = true
+			}
+			i.enabledTools = m
 		} else {
 			m := make(map[string]bool, len(names))
 			for _, n := range names {
@@ -313,7 +325,7 @@ const (
 // Judge default values.
 const (
 	defaultJudgeTimeoutSecs      = 15
-	defaultJudgeFailAction       = "allow"
+	defaultJudgeFailAction       = "ask"
 	defaultJudgeAskTimeoutSecs   = 300
 	defaultJudgeAskTimeoutAction = "deny"
 )
@@ -532,12 +544,15 @@ func (i *Interceptor) Match(toolName string, input []byte) (Decision, bool) {
 }
 
 func ruleMatches(r compiledRule, toolName string, input []byte) bool {
+	if r.badRegex {
+		return true
+	}
 	var subject string
 	switch r.MatchTarget {
 	case "tool_name":
 		subject = toolName
 	case "tool_input":
-		subject = string(input)
+		subject = decodedInputText(input)
 	default:
 		return false
 	}
@@ -545,6 +560,36 @@ func ruleMatches(r compiledRule, toolName string, input []byte) bool {
 		return r.re != nil && r.re.MatchString(subject)
 	}
 	return strings.Contains(subject, r.Pattern)
+}
+
+// decodedInputText extracts decoded JSON string values alongside raw bytes so
+// unicode escapes (\u002f, \u0072) cannot evade intercept regex/substring rules.
+func decodedInputText(input []byte) string {
+	raw := string(input)
+	var v any
+	if json.Unmarshal(input, &v) != nil {
+		return raw
+	}
+	var b strings.Builder
+	b.WriteString(raw)
+	var walk func(x any)
+	walk = func(x any) {
+		switch t := x.(type) {
+		case string:
+			b.WriteByte('\n')
+			b.WriteString(t)
+		case []any:
+			for _, e := range t {
+				walk(e)
+			}
+		case map[string]any:
+			for _, e := range t {
+				walk(e)
+			}
+		}
+	}
+	walk(v)
+	return b.String()
 }
 
 func defaultMessage(action, name string) string {

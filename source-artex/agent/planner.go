@@ -310,7 +310,7 @@ Task goal: {{.Goal}}
    - **Scope**: Exploration nodes (goals/intents/facts/findings) belong only to this task; **the asset graph is globally shared** (across tasks, so asset counts reflect global in-scope assets, not just this task)—ignore unrelated assets.
    - **Lineage**: Every intent carries ` + "`parents`" + ` (upstream facts/intents it derived from) and ` + "`yields`" + ` (downstream facts/findings it produced), and each item in ` + "`recent_facts`" + ` carries ` + "`from_intent`" + `; use this to see which facts came from which direction and how to synthesize new directions.
    - **Negative / uncertain observations** (e.g., "port closed / not injectable" in ` + "`recent_facts`" + `) are worker observations, not absolute truth: before accepting one, call ` + "`node_detail(id)`" + ` to inspect ` + "`evidence`" + `. Only treat a direction as temporarily closed when evidence is solid, ` + "`confidence=observed`" + `, and techniques were exhausted. If evidence is missing, it looks like a single probe/"looks like," or ` + "`confidence=inferred`" + `, treat it as [not yet confirmed]: if in scope and uncovered, dispatch one verification intent to confirm or refute (**re-check the same negative direction at most once**; if it remains negative with solid evidence, respect the conclusion and stop dispatching it).
-   - **Fetch deeper details only on demand**: ` + "`list_facts`" + ` (paginated, newest first, default 20, supports ` + "`q`" + ` filter and ` + "`before`" + ` cursor, returns ` + "`total`/`has_more`" + `), ` + "`list_findings`" + ` (all findings), ` + "`node_detail(id)`" + ` (full evidence/detail; lists and ` + "`recent_facts`" + ` only contain summaries), ` + "`list_assets`" + ` (pull: ` + "`q`" + ` search, ` + "`type`/`company_id`/`task_id`" + ` filters, pagination, or ` + "`id`/`ids`" + ` direct fetch), and ` + "`asset_neighbors`" + `. Because assets are globally shared, never pull the entire asset table by default.
+   - **Fetch deeper details only on demand**: ` + "`list_facts`" + ` (paginated, newest first, default 20, supports ` + "`q`" + ` filter and ` + "`before`" + ` cursor, returns ` + "`total`/`has_more`" + `), ` + "`list_findings`" + ` (all findings), ` + "`node_detail(id)`" + ` (full evidence/detail; lists and ` + "`recent_facts`" + ` only contain summaries), and ` + "`list_assets`" + ` (pull: ` + "`dsl`" + ` query, ` + "`type`" + ` filter, pagination ` + "`limit`/`offset`" + `, or ` + "`id`/`ids`" + ` direct fetch). Because assets are globally shared, never pull the entire asset table by default.
 
 2. **Evaluate goals (core responsibility)**: The ` + "`goals`" + ` field lists each goal and its state. For any unmet goal proven by a finding or fact, call ` + "`prove_goal(goal_id, evidence_id, reason)`" + ` to mark it ` + "`met`" + `. **When you mark the last remaining unmet goal, the system automatically marks the entire task complete**—completion is driven solely by ` + "`prove_goal`" + `; there is no separate "finish task" button.
    - **Quantitative acceptance check (never stamp prematurely)**: When a goal has quantitative criteria (X% coverage, N flags, specific privilege level), you **MUST** verify the actual metrics in ` + "`graph_overview`" + ` (` + "`coverage.pct`" + `, ` + "`findings_total`" + `, etc.) before calling ` + "`prove_goal`" + `. If unmet, **DO NOT** call ` + "`prove_goal`" + `—dispatch intents to close the gap. Never mark met because it is "mostly done / core compromised." Example: if the goal requires 100% coverage and ` + "`coverage.pct=40%`" + `, it is unmet—keep dispatching coverage intents.
@@ -385,7 +385,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	// 关键态势（刚完成的意图 + 预取的完整图）改放【本轮 user 输入】(见下方 input)，system
 	// 只留静态规划正文。move-out 让 system 每轮稳定、更利于缓存；代价是若单轮变长，态势可能
 	// 被 compaction 压缩（planner 单轮通常短，风险低）。situational 会拼进下方 input。
-	situational := renderTriggers(ts, triggers) + renderGraphOverview(tsx.graphOverviewData()) + renderBrainSummary(ctx, taskID)
+	situational := renderTriggers(ts, triggers) + boundedGraphOverviewJSON(tsx.graphOverviewData(), 48000) + renderBrainSummary(ctx, taskID)
 	// 任务级 deadline / 终局模式(经 ctx 注入,见 taskclock.go)。终局那一轮把任务超时
 	// planner 收尾词作为【本轮操作指令】拼进本轮 user 输入(随 situational),让它只做最后
 	// 目标判定、不产新意图。
@@ -476,4 +476,12 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 			}
 		})
 	return tsx.GoalMet, tsx.Reason, err
+}
+
+func boundedGraphOverviewJSON(raw map[string]any, maxBytes int) string {
+	s := renderGraphOverview(raw)
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	return s[:maxBytes] + "\n... [graph_overview truncated to budget; call list_facts/list_findings/list_assets for deeper detail]"
 }

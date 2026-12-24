@@ -14,6 +14,7 @@ import (
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/evidence"
+	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/report"
 )
 
@@ -76,16 +77,26 @@ func writeFindingsZipEntries(zw *zip.Writer, findings []*db.DBFinding, stage str
 		if err := addTextEntry(name, body); err != nil {
 			return err
 		}
-		manifestLines = append(manifestLines, fmt.Sprintf("  finding #%d grade=%s proof_hash=%s", f.ID, f.ProofGrade, db.ComputeProofHash(f)))
+		mdSum := sha256.Sum256([]byte(body))
+		manifestLines = append(manifestLines, fmt.Sprintf("  finding #%d grade=%s proof_hash=%s file=%s sha256=%x", f.ID, f.ProofGrade, db.ComputeProofHash(f), name, mdSum))
 		for _, b := range f.TrafficBindings {
 			prefix := fmt.Sprintf("evidence/%d/%d/", f.ID, b.ID)
+			manBytes, err := json.Marshal(b)
+			if err != nil {
+				return err
+			}
+			if guard.RedactSecretsEnabled() {
+				manBytes = []byte(guard.RedactSecrets(string(manBytes)))
+			}
 			w, err := zw.Create(prefix + "manifest.json")
 			if err != nil {
 				return err
 			}
-			if err = json.NewEncoder(w).Encode(b); err != nil {
+			if _, err = w.Write(manBytes); err != nil {
 				return err
 			}
+			manSum := sha256.Sum256(manBytes)
+			manifestLines = append(manifestLines, fmt.Sprintf("    entry %smanifest.json sha256=%x", prefix, manSum))
 			for _, side := range []string{"request", "response"} {
 				if err := func() error {
 					body, _, err := store.OpenBody(b.Snapshot, side)
@@ -93,7 +104,7 @@ func writeFindingsZipEntries(zw *zip.Writer, findings []*db.DBFinding, stage str
 						return err
 					}
 					defer body.Close()
-					w, err := zw.Create(prefix + side + ".http")
+					rawBody, err := io.ReadAll(io.LimitReader(body, 25*1024*1024))
 					if err != nil {
 						return err
 					}
@@ -101,21 +112,30 @@ func writeFindingsZipEntries(zw *zip.Writer, findings []*db.DBFinding, stage str
 					if side == "response" {
 						head = b.Snapshot.RespHead
 					}
-					if _, err = io.WriteString(w, strings.TrimRight(head, "\r\n")+"\n\n"); err != nil {
+					httpPayload := strings.TrimRight(head, "\r\n") + "\n\n" + string(rawBody)
+					if guard.RedactSecretsEnabled() {
+						httpPayload = guard.RedactSecrets(httpPayload)
+						rawBody = []byte(guard.RedactSecrets(string(rawBody)))
+					}
+					w, err := zw.Create(prefix + side + ".http")
+					if err != nil {
 						return err
 					}
-					if _, err = io.Copy(w, body); err != nil {
+					if _, err = io.WriteString(w, httpPayload); err != nil {
 						return err
 					}
-					if _, err = body.Seek(0, io.SeekStart); err != nil {
-						return err
-					}
+					httpSum := sha256.Sum256([]byte(httpPayload))
+					manifestLines = append(manifestLines, fmt.Sprintf("    entry %s%s.http sha256=%x", prefix, side, httpSum))
 					w, err = zw.Create(prefix + side + ".bin")
 					if err != nil {
 						return err
 					}
-					_, err = io.Copy(w, body)
-					return err
+					if _, err = w.Write(rawBody); err != nil {
+						return err
+					}
+					binSum := sha256.Sum256(rawBody)
+					manifestLines = append(manifestLines, fmt.Sprintf("    entry %s%s.bin sha256=%x", prefix, side, binSum))
+					return nil
 				}(); err != nil {
 					return err
 				}

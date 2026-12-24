@@ -2,8 +2,11 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/Autumn-27/artex/db"
@@ -159,7 +162,15 @@ func (t *ToolSet) ingestScanOutput() actool.CoreTool {
 						PURL: c.PURL, CPE: c.CPE, PkgType: c.PkgType, License: c.License,
 					})
 				}
-				if saved, err := pg.SaveSBOMWithComponents(doc, nil, comps); err == nil {
+				var rawBytes []byte
+				if safePath, err := ingest.ResolveSafePath(t.runDir, a.Path); err == nil {
+					if rb, err := os.ReadFile(safePath); err == nil && len(rb) <= ingest.DefaultMaxFileBytes {
+						rawBytes = rb
+						sum := sha256.Sum256(rb)
+						doc.SHA256 = hex.EncodeToString(sum[:])
+					}
+				}
+				if saved, err := pg.SaveSBOMWithComponents(doc, rawBytes, comps); err == nil {
 					out["sbom_id"] = saved.ID
 				}
 			}

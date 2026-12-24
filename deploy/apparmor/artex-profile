@@ -24,12 +24,17 @@ profile artex-container flags=(attach_disconnected,mediate_deleted) {
   network unix stream,
   network unix dgram,
 
-  # Executable and immutable read-only application assets.
+  # Executable and immutable read-only application assets & optional tool packs.
   /app/start.sh rix,
   /app/artex rix,
   /app/skills/** r,
+  /app/policies/** r,
   /opt/wordlists/** r,
   /opt/knowledge/** r,
+  /opt/nuclei-templates/** r,
+  /opt/sqlmap/** rix,
+  /opt/web-recon-venv/** rix,
+  /opt/** rix,
   /usr/** rix,
   /bin/** rix,
   /lib/** rix,

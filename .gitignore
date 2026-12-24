@@ -55,6 +55,9 @@ source-artex/web/out/
 # Local offline Docker build staging directory (binaries, templates, sqlmap)
 .docker-staging/
 
+# QUARANTINE: untracked third-party C2/RAT tooling (~44 MB) — never stage, commit, or ship
+nukerat-1.11.1/
+
 # Raw local research files (keep only curated AI-memory.md tracked)
 Memory-Research-Autumn/*
 !Memory-Research-Autumn/AI-memory.md

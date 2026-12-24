@@ -28,12 +28,17 @@ func renderBrainSummary(ctx context.Context, taskID int64) string {
 		for _, h := range hyps {
 			counts[h.Status]++
 		}
-		top := hyps[0]
-		parts = append(parts, fmt.Sprintf(
-			"hypotheses(total=%d brainstormed=%d dispatched=%d verified=%d refuted=%d; top=%q [%s, score=%.1f])",
-			len(hyps), counts["brainstormed"], counts["dispatched"], counts["verified"], counts["refuted"],
-			top.Title, top.SurfaceLayer, top.PriorityScore,
-		))
+		if len(hyps) > 0 {
+			var openLines []string
+			for _, h := range hyps {
+				if h.Status == "brainstormed" && len(openLines) < 5 {
+					openLines = append(openLines, fmt.Sprintf("#%d [%s, score=%.1f] %s", h.ID, h.SurfaceLayer, h.PriorityScore, h.Title))
+				}
+			}
+			if len(openLines) > 0 {
+				parts = append(parts, "top_open_hypotheses: "+strings.Join(openLines, "; "))
+			}
+		}
 	}
 	if fs, err := pg.ListFindingsForExport(db.FindingFilter{TaskID: strconv.FormatInt(taskID, 10)}, nil); err == nil {
 		sc := report.BuildHardeningScorecard(fs)
@@ -197,12 +202,25 @@ func (t *ToolSet) recordHypothesesTool() actool.CoreTool {
 				return actool.Errorf("hypotheses array cannot be empty"), nil
 			}
 			store := brain.NewStore(pg)
+			existing, _ := store.ListHypotheses(ctx, t.taskID, "", 200)
+			seenKeys := make(map[string]brain.Hypothesis, len(existing))
+			for _, eh := range existing {
+				k := strings.ToLower(strings.TrimSpace(eh.SurfaceLayer)) + "|" + strings.ToLower(strings.TrimSpace(eh.Title))
+				seenKeys[k] = eh
+			}
 			var saved []brain.Hypothesis
+			var skipped int
 			var errs []string
 			for i, item := range a.Hypotheses {
 				layer, ok := brain.NormalizeSurfaceLayer(item.SurfaceLayer)
 				if !ok {
 					errs = append(errs, fmt.Sprintf("[%d] invalid surface_layer %q", i, item.SurfaceLayer))
+					continue
+				}
+				dk := layer + "|" + strings.ToLower(strings.TrimSpace(item.Title))
+				if prev, dup := seenKeys[dk]; dup && prev.Status != "refuted" {
+					saved = append(saved, prev)
+					skipped++
 					continue
 				}
 				score := brain.ScoreHypothesisPriority(layer, item.Exposure, item.Criticality, item.IsKEV, item.EPSSScore, item.Confidence, item.PolicySeverity)
@@ -224,9 +242,10 @@ func (t *ToolSet) recordHypothesesTool() actool.CoreTool {
 					errs = append(errs, fmt.Sprintf("[%d] %v", i, err))
 					continue
 				}
+				seenKeys[dk] = h
 				saved = append(saved, h)
 			}
-			res := map[string]any{"hypotheses": saved}
+			res := map[string]any{"hypotheses": saved, "dedup_skipped": skipped}
 			if len(errs) > 0 {
 				res["errors"] = errs
 			}
@@ -263,6 +282,52 @@ func (t *ToolSet) listHypothesesTool() actool.CoreTool {
 			}
 			b, _ := json.Marshal(map[string]any{"hypotheses": items})
 			return actool.Text(string(b)), nil
+		},
+	)
+}
+
+func (t *ToolSet) updateHypothesisStatusTool() actool.CoreTool {
+	return t.writeExpTool(
+		"update_hypothesis_status",
+		"Update a brainstorming hypothesis's lifecycle status (brainstormed -> dispatched -> verified | refuted | deferred), confidence, and linked intent/evidence IDs.",
+		obj(map[string]any{
+			"id":           idp("Hypothesis ID"),
+			"status":       map[string]any{"type": "string", "enum": []string{"brainstormed", "dispatched", "verified", "refuted", "deferred"}},
+			"confidence":   map[string]any{"type": "string", "enum": []string{"inferred", "observed", "verified", "refuted"}},
+			"intent_id":    idp("Optional linked exploration intent ID"),
+			"evidence_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Optional evidence/node IDs"},
+			"kb_refs":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional KB refs"},
+		}, "id", "status"),
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
+			pg := t.pgHandle()
+			if pg == nil || t.taskID <= 0 {
+				return actool.Errorf("hypotheses store unavailable for this context"), nil
+			}
+			var a struct {
+				ID          json.RawMessage `json:"id"`
+				Status      string          `json:"status"`
+				Confidence  string          `json:"confidence"`
+				IntentID    json.RawMessage `json:"intent_id"`
+				EvidenceIDs []int64         `json:"evidence_ids"`
+				KBRefs      []string        `json:"kb_refs"`
+			}
+			if err := json.Unmarshal(in, &a); err != nil {
+				return actool.Errorf(fmt.Sprintf("invalid JSON: %v", err)), nil
+			}
+			hid := pid(a.ID)
+			if hid <= 0 {
+				return actool.Errorf("id must be a positive hypothesis ID"), nil
+			}
+			var intentPtr *int64
+			if iid := pid(a.IntentID); iid > 0 {
+				v := iid
+				intentPtr = &v
+			}
+			updated, err := brain.NewStore(pg).UpdateHypothesisStatus(ctx, t.taskID, hid, a.Status, a.Confidence, intentPtr)
+			if err != nil {
+				return actool.Errorf(fmt.Sprintf("update_hypothesis_status failed: %v", err)), nil
+			}
+			return jsonResult(map[string]any{"hypothesis": updated})
 		},
 	)
 }

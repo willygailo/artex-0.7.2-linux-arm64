@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 )
 
@@ -23,15 +24,61 @@ const (
 	maxWorkspaceUpload = 512 << 20 // 512 MiB per upload request
 )
 
-// wsResolve maps a user-supplied relative path to an absolute path INSIDE the work
-// dir. It returns ok=false if the path would escape the root. filepath.Clean on a
-// rooted copy collapses any ".." so nothing can climb above the root.
+var reservedWorkspaceNames = map[string]bool{
+	"_ca":     true,
+	"_index":  true,
+	"jwt.key": true,
+}
+
+func isReservedWorkspacePath(cleanRel string) bool {
+	for _, seg := range strings.Split(filepath.ToSlash(cleanRel), "/") {
+		low := strings.ToLower(strings.TrimSpace(seg))
+		if low == "" {
+			continue
+		}
+		if reservedWorkspaceNames[low] || strings.HasSuffix(low, ".key") || strings.HasSuffix(low, ".pem") {
+			return true
+		}
+	}
+	return false
+}
+
+// wsResolve maps a user-supplied relative path to an absolute path strictly INSIDE
+// the work dir. It rejects traversal (".."), reserved sensitive names (_ca, _index,
+// jwt.key, *.key, *.pem), and every symlink component along the path.
 func (s *Server) wsResolve(rel string) (string, bool) {
+	if strings.ContainsRune(rel, '\x00') {
+		return "", false
+	}
 	base := filepath.Clean(s.m.dir)
+	realBase, err := filepath.EvalSymlinks(base)
+	if err != nil {
+		return "", false
+	}
 	rel = strings.TrimPrefix(strings.TrimSpace(rel), "/")
 	clean := filepath.Clean("/" + rel) // e.g. "/a/../../etc" → "/etc" (still rooted at "/")
-	abs := filepath.Clean(filepath.Join(base, clean))
-	if abs != base && !strings.HasPrefix(abs, base+string(os.PathSeparator)) {
+	trimRel := strings.TrimPrefix(clean, string(os.PathSeparator))
+	if isReservedWorkspacePath(trimRel) {
+		return "", false
+	}
+	cur := realBase
+	if trimRel != "" && trimRel != "." {
+		for _, seg := range strings.Split(trimRel, string(os.PathSeparator)) {
+			if seg == "" || seg == "." {
+				continue
+			}
+			if seg == ".." {
+				return "", false
+			}
+			cur = filepath.Join(cur, seg)
+			fi, lerr := os.Lstat(cur)
+			if lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+				return "", false
+			}
+		}
+	}
+	abs := filepath.Clean(cur)
+	if abs != realBase && !strings.HasPrefix(abs, realBase+string(os.PathSeparator)) {
 		return "", false
 	}
 	return abs, true
@@ -40,6 +87,9 @@ func (s *Server) wsResolve(rel string) (string, bool) {
 // wsRel renders an absolute path back as a workspace-relative path (forward slashes).
 func (s *Server) wsRel(abs string) string {
 	base := filepath.Clean(s.m.dir)
+	if realBase, err := filepath.EvalSymlinks(base); err == nil {
+		base = realBase
+	}
 	rel, err := filepath.Rel(base, abs)
 	if err != nil || rel == "." {
 		return ""
@@ -221,6 +271,7 @@ func (s *Server) wsDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	name := filepath.Base(abs)
 	// RFC 5987 filename* keeps non-ASCII names intact; plain filename is the fallback.
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Disposition", "attachment; filename=\""+sanitizeFilename(name)+"\"; filename*=UTF-8''"+url.PathEscape(name))
 	http.ServeFile(w, r, abs)
 }
@@ -271,7 +322,7 @@ func saveUpload(hdr *multipart.FileHeader, dest string) error {
 		return err
 	}
 	defer src.Close()
-	out, err := os.Create(dest)
+	out, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return err
 	}

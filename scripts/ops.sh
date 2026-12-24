@@ -42,7 +42,7 @@ prune_old_backups() {
   [[ -d "$BACKUP_ROOT" ]] || return 0
   while IFS= read -r d; do
     [[ -n "$d" ]] && dirs+=("$d")
-  done < <(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*-[0-9]*' | sort)
+  done < <(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d \( -name '[0-9]*-[0-9]*' -o -name 'artex-*' \) | sort)
   if [[ "${#dirs[@]}" -le "$keep" ]]; then
     return 0
   fi
@@ -139,11 +139,13 @@ cmd_backup() {
     mongo_pass="$(read_env_value "$ENV_FILE" "MONGO_INITDB_ROOT_PASSWORD")"
     if [[ -n "$mongo_user" && -n "$mongo_pass" ]]; then
       log "Backing up scopesentry-mongodb..."
-      docker exec "$mongo_cid" mongodump \
-        --username "$mongo_user" \
-        --password "$mongo_pass" \
-        --authenticationDatabase admin \
-        --archive --gzip > "$dest/scopesentry-mongo.archive.gz"
+      docker exec -i -e MONGO_DUMP_PASS="$mongo_pass" -e MONGO_DUMP_USER="$mongo_user" "$mongo_cid" sh -c '
+        cfg="$(mktemp)"
+        trap "rm -f \"$cfg\"" EXIT
+        chmod 600 "$cfg"
+        printf "password: %s\n" "$MONGO_DUMP_PASS" > "$cfg"
+        exec mongodump --username "$MONGO_DUMP_USER" --authenticationDatabase admin --config "$cfg" --archive --gzip
+      ' > "$dest/scopesentry-mongo.archive.gz"
       chmod 600 "$dest/scopesentry-mongo.archive.gz"
       verify_archive "$dest/scopesentry-mongo.archive.gz"
       ok "Verified scopesentry-mongo.archive.gz"
@@ -270,11 +272,13 @@ cmd_restore() {
     [[ -n "$mongo_cid" ]] || { err "scopesentry-mongodb must be running for --with-mongo"; exit 1; }
     [[ -n "$mongo_user" && -n "$mongo_pass" ]] || { err "ScopeSentry Mongo credentials missing in .env"; exit 1; }
     log "Restoring scopesentry-mongodb..."
-    docker exec -i "$mongo_cid" mongorestore \
-      --username "$mongo_user" \
-      --password "$mongo_pass" \
-      --authenticationDatabase admin \
-      --drop --archive --gzip < "$mongo_file"
+    docker exec -i -e MONGO_RESTORE_PASS="$mongo_pass" -e MONGO_RESTORE_USER="$mongo_user" "$mongo_cid" sh -c '
+      cfg="$(mktemp)"
+      trap "rm -f \"$cfg\"" EXIT
+      chmod 600 "$cfg"
+      printf "password: %s\n" "$MONGO_RESTORE_PASS" > "$cfg"
+      exec mongorestore --username "$MONGO_RESTORE_USER" --authenticationDatabase admin --config "$cfg" --drop --archive --gzip
+    ' < "$mongo_file"
     ok "Restored scopesentry-mongodb"
   fi
 

@@ -43,16 +43,26 @@ func ParseCPE23(raw string) (CPE23, bool) {
 }
 
 // MatchesCPE reports whether an observed asset CPE matches a target advisory CPE pattern.
+// Requires concrete product match and vendor match whenever the advisory specifies a vendor
+// so empty/"*" wildcards on assets cannot falsely match unrelated advisories.
 func MatchesCPE(observed, pattern string) bool {
 	obs, ok1 := ParseCPE23(observed)
 	pat, ok2 := ParseCPE23(pattern)
 	if !ok1 || !ok2 {
 		return false
 	}
-	eq := func(a, b string) bool {
-		return a == "*" || b == "*" || a == "-" || b == "-" || a == b
+	isWild := func(s string) bool { return s == "" || s == "*" || s == "-" }
+	// Product must be concrete on both sides and match exactly.
+	if isWild(obs.Product) || isWild(pat.Product) || obs.Product != pat.Product {
+		return false
 	}
-	return eq(obs.Part, pat.Part) && eq(obs.Vendor, pat.Vendor) && eq(obs.Product, pat.Product) && eq(obs.Version, pat.Version)
+	// If advisory specifies a vendor, asset vendor must also be concrete and match.
+	if !isWild(pat.Vendor) && (isWild(obs.Vendor) || obs.Vendor != pat.Vendor) {
+		return false
+	}
+	eqPart := func(a, b string) bool { return isWild(a) || isWild(b) || a == b }
+	eqVer := func(a, b string) bool { return isWild(b) || a == b }
+	return eqPart(obs.Part, pat.Part) && eqVer(obs.Version, pat.Version)
 }
 
 // ParsePURL extracts ecosystem, package name, and version from a Package URL (pkg:type/[namespace/]name@version).

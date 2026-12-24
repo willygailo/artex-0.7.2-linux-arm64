@@ -99,7 +99,7 @@ func (s *Server) sbomScanOSV(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid sbom id")
 		return
 	}
-	comps, err := s.m.pg.ListAssetComponents(id, "", "", "", 100)
+	comps, err := s.m.pg.ListAssetComponents(id, "", "", "", 2000)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -110,6 +110,7 @@ func (s *Server) sbomScanOSV(w http.ResponseWriter, r *http.Request) {
 		CVEs      []string          `json:"cves"`
 	}
 	matches := []match{}
+	warnings := []string{}
 	scanned := 0
 	for _, c := range comps {
 		if c.PURL == "" && (c.Ecosystem == "" || c.Name == "") {
@@ -117,7 +118,13 @@ func (s *Server) sbomScanOSV(w http.ResponseWriter, r *http.Request) {
 		}
 		scanned++
 		vulns, err := svc.QueryOSV(r.Context(), c.Ecosystem, c.Name, c.Version, c.PURL)
-		if err != nil || len(vulns) == 0 {
+		if err != nil {
+			if len(warnings) < 25 {
+				warnings = append(warnings, c.Name+"@"+c.Version+": "+err.Error())
+			}
+			continue
+		}
+		if len(vulns) == 0 {
 			continue
 		}
 		ids := make([]string, 0, len(vulns))
@@ -126,7 +133,7 @@ func (s *Server) sbomScanOSV(w http.ResponseWriter, r *http.Request) {
 		}
 		matches = append(matches, match{Component: c, CVEs: ids})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"sbom_id": id, "scanned": scanned, "matches": matches})
+	writeJSON(w, http.StatusOK, map[string]any{"sbom_id": id, "scanned": scanned, "matches": matches, "warnings": warnings, "truncated": len(comps) >= 2000})
 }
 
 func (s *Server) sbomDiff(w http.ResponseWriter, r *http.Request) {

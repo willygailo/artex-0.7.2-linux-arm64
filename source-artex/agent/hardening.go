@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,9 +60,18 @@ func antiPollRepeat() int {
 	return n
 }
 
+var (
+	reErrTimestamp = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2}[t ]\d{2}:\d{2}:\d{2}(?:\.\d+)?z?\b`)
+	reErrUUID      = regexp.MustCompile(`\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
+	reErrLongHex   = regexp.MustCompile(`\b[0-9a-f]{16,}\b`)
+)
+
 func isUntrustedOutputTool(name string) bool {
 	switch name {
-	case "Bash", "WebFetch", "ExecuteExtraTool", "web_search":
+	case "Bash", "WebFetch", "ExecuteExtraTool", "web_search",
+		"cve_lookup", "cve_batch_enrich", "osv_query",
+		"traffic_get", "traffic_blob", "traffic_search",
+		"node_detail", "list_assets":
 		return true
 	default:
 		return strings.HasPrefix(name, "mcp__")
@@ -89,6 +99,9 @@ func frameUntrustedText(toolName, text string) string {
 
 func normalizeErrSig(text string) string {
 	s := strings.ToLower(strings.TrimSpace(text))
+	s = reErrTimestamp.ReplaceAllString(s, "<ts>")
+	s = reErrUUID.ReplaceAllString(s, "<uuid>")
+	s = reErrLongHex.ReplaceAllString(s, "<hex>")
 	if len(s) > 240 {
 		s = s[:240]
 	}

@@ -4,9 +4,85 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
+
+// canonicalDomain decodes percent-encoded dots, strips whitespace/trailing dots/brackets,
+// and lowercases the host so %2e, trailing dots, and casing tricks cannot bypass rules.
+func canonicalDomain(raw string) string {
+	s := strings.TrimSpace(raw)
+	if dec, err := url.PathUnescape(s); err == nil && dec != "" {
+		s = dec
+	}
+	s = strings.TrimSpace(s)
+	if strings.HasPrefix(s, "[") && strings.HasSuffix(s, "]") {
+		s = s[1 : len(s)-1]
+	}
+	if i := strings.IndexByte(s, '%'); i > 0 {
+		// Strip IPv6 zone identifier if present.
+		s = s[:i]
+	}
+	s = strings.TrimRight(s, ".")
+	return strings.ToLower(s)
+}
+
+// canonicalIP parses standard IPv4/IPv6 plus legacy octal/hex/integer IPv4 forms.
+func canonicalIP(raw string) net.IP {
+	s := canonicalDomain(raw)
+	if s == "" {
+		return nil
+	}
+	if ip := net.ParseIP(s); ip != nil {
+		return ip
+	}
+	// Single decimal or hex integer IPv4 (e.g., 2130706433 or 0x7f000001).
+	if n, err := strconv.ParseUint(s, 0, 32); err == nil {
+		return net.IPv4(byte(n>>24), byte(n>>16), byte(n>>8), byte(n))
+	}
+	// Dotted legacy octal/hex octets (e.g., 0177.0.0.1 or 0x7f.0.0.1).
+	parts := strings.Split(s, ".")
+	if len(parts) == 4 {
+		var octets [4]byte
+		for i, part := range parts {
+			if part == "" {
+				return nil
+			}
+			v, err := strconv.ParseUint(part, 0, 8)
+			if err != nil {
+				return nil
+			}
+			octets[i] = byte(v)
+		}
+		return net.IPv4(octets[0], octets[1], octets[2], octets[3])
+	}
+	return nil
+}
+
+func canonicalURL(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return strings.ToLower(s)
+	}
+	host := canonicalDomain(u.Hostname())
+	if ip := canonicalIP(host); ip != nil {
+		host = ip.String()
+		if strings.Contains(host, ":") {
+			host = "[" + host + "]"
+		}
+	}
+	if port := u.Port(); port != "" {
+		u.Host = host + ":" + port
+	} else if host != "" {
+		u.Host = host
+	}
+	return strings.ToLower(u.String())
+}
 
 // 资产拦截规则的匹配/执行层。asset_intercept.go 只负责规则存储，这里负责把
 // 「目标资产」的域名/IP/URL 与启用中的规则做匹配。供 agent 工具（add_intent、
@@ -50,27 +126,31 @@ func matchOne(r AssetInterceptRule, domains, ips, urls []string) (string, bool) 
 	}
 	switch r.Kind {
 	case "exact_domain":
+		cp := canonicalDomain(p)
 		for _, d := range domains {
-			if strings.EqualFold(strings.TrimSpace(d), p) {
+			if canonicalDomain(d) == cp {
 				return d, true
 			}
 		}
 	case "exact_ip":
+		pip := canonicalIP(p)
 		for _, ip := range ips {
-			if strings.TrimSpace(ip) == p {
+			cip := canonicalIP(ip)
+			if (pip != nil && cip != nil && pip.Equal(cip)) || strings.TrimSpace(ip) == p {
 				return ip, true
 			}
 		}
 	case "exact_url":
+		cp := canonicalURL(p)
 		for _, u := range urls {
-			if strings.TrimSpace(u) == p {
+			if canonicalURL(u) == cp {
 				return u, true
 			}
 		}
 	case "fuzzy_domain":
-		lp := strings.ToLower(p)
+		lp := canonicalDomain(p)
 		for _, d := range domains {
-			ld := strings.ToLower(strings.TrimSpace(d))
+			ld := canonicalDomain(d)
 			if ld == "" {
 				continue
 			}
@@ -88,6 +168,10 @@ func matchOne(r AssetInterceptRule, domains, ips, urls []string) (string, bool) 
 		}
 	case "fuzzy_ip":
 		for _, ip := range ips {
+			cip := canonicalIP(ip)
+			if cip != nil && strings.Contains(cip.String(), p) {
+				return ip, true
+			}
 			if ip != "" && strings.Contains(ip, p) {
 				return ip, true
 			}
@@ -95,7 +179,8 @@ func matchOne(r AssetInterceptRule, domains, ips, urls []string) (string, bool) 
 	case "fuzzy_url":
 		lp := strings.ToLower(p)
 		for _, u := range urls {
-			if u != "" && strings.Contains(strings.ToLower(u), lp) {
+			cu := canonicalURL(u)
+			if cu != "" && (strings.Contains(cu, lp) || strings.Contains(strings.ToLower(u), lp)) {
 				return u, true
 			}
 		}
@@ -105,7 +190,7 @@ func matchOne(r AssetInterceptRule, domains, ips, urls []string) (string, bool) 
 			return "", false
 		}
 		for _, ip := range ips {
-			if pip := net.ParseIP(strings.TrimSpace(ip)); pip != nil && ipnet.Contains(pip) {
+			if pip := canonicalIP(ip); pip != nil && ipnet.Contains(pip) {
 				return ip, true
 			}
 		}

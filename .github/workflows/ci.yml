@@ -45,7 +45,8 @@ jobs:
         working-directory: source-artex
         continue-on-error: true
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@latest
+          source ../deploy/tool-pins.env
+          go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
           govulncheck ./...
 
   go-pg-integration-tests:
@@ -124,6 +125,20 @@ jobs:
           dockerfile: Dockerfile.playwright-mcp
           failure-threshold: error
 
+      - name: Lint ARTEX Dockerfiles with Hadolint (advisory)
+        continue-on-error: true
+        uses: hadolint/hadolint-action@54c9adbab1582c2ef04b2016b760714a4bfde3cf # v3.1.0
+        with:
+          dockerfile: source-artex/Dockerfile
+          failure-threshold: error
+
+      - name: Lint ARTEX from-source Dockerfile with Hadolint (advisory)
+        continue-on-error: true
+        uses: hadolint/hadolint-action@54c9adbab1582c2ef04b2016b760714a4bfde3cf # v3.1.0
+        with:
+          dockerfile: source-artex/Dockerfile.from-source
+          failure-threshold: error
+
       - name: Scan Compose and Dockerfile configs with Trivy (advisory)
         continue-on-error: true
         # Pinned to unaffected v0.35.0 commit SHA (old mutable tags incl. 0.28.0 were purged after CVE-2026-33634)
@@ -134,8 +149,22 @@ jobs:
           severity: HIGH,CRITICAL
           exit-code: "1"
 
-      - name: Generate CycloneDX SBOM with Syft (advisory)
+      - name: Generate CycloneDX SBOM with pinned SHA-256 Syft (advisory)
         continue-on-error: true
         run: |
-          curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh | sh -s -- -b /usr/local/bin
-          syft dir:./source-artex -o cyclonedx-json=sbom-artex.cdx.json
+          set -euo pipefail
+          source deploy/tool-pins.env
+          curl -fsSL "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz" -o /tmp/syft.tgz
+          echo "${SYFT_SHA256_AMD64}  /tmp/syft.tgz" | sha256sum -c -
+          tar -xzf /tmp/syft.tgz -C /tmp syft
+          chmod 0755 /tmp/syft
+          /tmp/syft dir:./source-artex -o cyclonedx-json=sbom-artex.cdx.json
+          rm -f /tmp/syft.tgz /tmp/syft
+
+      - name: Upload CycloneDX SBOM artifact
+        if: always() && hashFiles('sbom-artex.cdx.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-artex-cyclonedx
+          path: sbom-artex.cdx.json
+          if-no-files-found: ignore

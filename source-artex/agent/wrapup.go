@@ -47,10 +47,22 @@ const mainAgentWrapUpDefault = "Your turn budget is almost exhausted and this in
 
 const genericWrapUpDefault = "You are about to be terminated because your budget is exhausted. First write back any completed but unpersisted results, then output a **single standalone plain-text sentence** summarizing what you did and the key conclusions reached (this sentence will be displayed as the run result)."
 
+// canonicalWrapupKey maps built-in Swarm specialist keys to "worker" defaults
+// when no specialist-specific entry exists in wrapupDefaults / taskTimeoutWrapupDefaults.
+func canonicalWrapupKey(agentKey string) string {
+	if _, ok := wrapupDefaults[agentKey]; ok {
+		return agentKey
+	}
+	if _, ok := LookupSwarmRole(agentKey); ok {
+		return "worker"
+	}
+	return agentKey
+}
+
 // WrapupDefault returns the built-in default wrap-up prompt for an agent key —
 // used by the admin UI as the "restore default" value and empty-field placeholder.
 func WrapupDefault(agentKey string) string {
-	if d, ok := wrapupDefaults[agentKey]; ok {
+	if d, ok := wrapupDefaults[canonicalWrapupKey(agentKey)]; ok {
 		return d
 	}
 	return genericWrapUpDefault
@@ -59,7 +71,7 @@ func WrapupDefault(agentKey string) string {
 // WrapupTurnsDefault returns the built-in wrap-up turn budget for an agent key —
 // used by the admin UI as the "0 = default N" hint.
 func WrapupTurnsDefault(agentKey string) int {
-	if n, ok := wrapupTurnDefaults[agentKey]; ok {
+	if n, ok := wrapupTurnDefaults[canonicalWrapupKey(agentKey)]; ok {
 		return n
 	}
 	return genericWrapupTurns
@@ -123,7 +135,7 @@ const plannerTaskTimeoutDefault = "**The ENTIRE task has reached its timeout lim
 
 // TaskTimeoutWrapupDefault 返回某 agent 的任务超时内置默认收尾词（供后台占位/恢复默认）。
 func TaskTimeoutWrapupDefault(agentKey string) string {
-	return taskTimeoutWrapupDefaults[agentKey] // 未配置(mainagent/chat)返回空串
+	return taskTimeoutWrapupDefaults[canonicalWrapupKey(agentKey)] // 未配置(mainagent/chat)返回空串
 }
 
 // resolveTaskTimeoutWrapup：DB 覆盖(非空) > 内置默认。空串表示该 agent 无任务超时词

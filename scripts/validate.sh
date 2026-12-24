@@ -14,7 +14,7 @@ warn() { printf '\033[1;33m[WARN]\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31m[FAIL]\033[0m %s\n' "$*" >&2; errors=$((errors + 1)); }
 
 echo "=== 1. Shell script syntax (bash -n / sh -n) ==="
-for s in scripts/ops.sh scripts/setup-env.sh scripts/install.sh scripts/swarm-smoke.sh wordlists/fetch-seclists.sh scripts/validate.sh scripts/stage-tools.sh scripts/fix-permissions.sh scripts/backup.sh scripts/load-apparmor.sh; do
+for s in scripts/ops.sh scripts/setup-env.sh scripts/install.sh scripts/swarm-smoke.sh wordlists/fetch-seclists.sh scripts/validate.sh scripts/stage-tools.sh scripts/fix-permissions.sh scripts/backup.sh scripts/load-apparmor.sh scripts/docker-install-packs.sh; do
   if bash -n "$s"; then
     pass "bash -n $s"
   else
@@ -84,15 +84,35 @@ if len(files) < 10:
     sys.exit(1)
 
 bad = 0
+try:
+    import yaml as _yaml  # type: ignore
+except ImportError:
+    _yaml = None
 for pf in files:
     text = pf.read_text(encoding="utf-8")
-    for field in ("domain:", "slug:", "version:", "controls:"):
-        if not re.search(rf"^{field}\s*", text, re.M):
-            print(f"MISSING {field} in {pf.relative_to(root)}", file=sys.stderr)
+    if _yaml is not None:
+        try:
+            data = _yaml.safe_load(text)
+        except Exception as exc:
+            print(f"YAML PARSE ERROR in {pf.relative_to(root)}: {exc}", file=sys.stderr)
             bad += 1
-    if not re.search(r"^\s*-\s*id:\s*\S+", text, re.M):
-        print(f"NO CONTROLS defined in {pf.relative_to(root)}", file=sys.stderr)
-        bad += 1
+            continue
+        if not isinstance(data, dict):
+            print(f"INVALID YAML OBJECT in {pf.relative_to(root)}", file=sys.stderr)
+            bad += 1
+            continue
+        for field in ("domain", "slug", "version", "controls"):
+            if not data.get(field):
+                print(f"MISSING {field} in {pf.relative_to(root)}", file=sys.stderr)
+                bad += 1
+    else:
+        for field in ("domain:", "slug:", "version:", "controls:"):
+            if not re.search(rf"^{field}\s*", text, re.M):
+                print(f"MISSING {field} in {pf.relative_to(root)}", file=sys.stderr)
+                bad += 1
+        if not re.search(r"^\s*-\s*id:\s*\S+", text, re.M):
+            print(f"NO CONTROLS defined in {pf.relative_to(root)}", file=sys.stderr)
+            bad += 1
 
 if bad:
     sys.exit(1)
@@ -102,6 +122,68 @@ then
   pass "All policies/hardening/*.yaml packs valid"
 else
   fail "One or more hardening policy packs invalid"
+fi
+
+echo
+echo "=== 2c. Supply-chain pin matrix & static guards ==="
+if python3 - "$ROOT_DIR" <<'PY'
+import pathlib, re, sys
+
+root = pathlib.Path(sys.argv[1])
+pins_path = root / "deploy" / "tool-pins.env"
+if not pins_path.exists():
+    print("MISSING deploy/tool-pins.env", file=sys.stderr)
+    sys.exit(1)
+
+bad = 0
+sha_count = 0
+for lineno, raw in enumerate(pins_path.read_text(encoding="utf-8").splitlines(), 1):
+    line = raw.split("#", 1)[0].strip()
+    if not line or "=" not in line:
+        continue
+    k, v = line.split("=", 1)
+    k, v = k.strip(), v.strip()
+    if "SHA256" in k:
+        sha_count += 1
+        if not re.fullmatch(r"[0-9a-f]{64}", v):
+            print(f"INVALID SHA256 at deploy/tool-pins.env:{lineno}: {k}={v!r}", file=sys.stderr)
+            bad += 1
+    elif k.endswith("_COMMIT"):
+        if not re.fullmatch(r"[0-9a-f]{40}", v):
+            print(f"INVALID COMMIT SHA at deploy/tool-pins.env:{lineno}: {k}={v!r}", file=sys.stderr)
+            bad += 1
+if sha_count < 30:
+    print(f"Expected >=30 SHA256 pins in deploy/tool-pins.env, found {sha_count}", file=sys.stderr)
+    bad += 1
+
+df_src = (root / "source-artex" / "Dockerfile.from-source").read_text(encoding="utf-8")
+if re.search(r"@latest\b", df_src):
+    print("UNPINNED @latest found in source-artex/Dockerfile.from-source", file=sys.stderr)
+    bad += 1
+
+for wf in sorted((root / ".github" / "workflows").glob("*.yml")):
+    text = wf.read_text(encoding="utf-8")
+    if re.search(r"curl\b[^\n]*\|\s*(sh|bash)\b", text):
+        print(f"MUTABLE curl|sh found in {wf.relative_to(root)}", file=sys.stderr)
+        bad += 1
+
+gi = (root / ".gitignore").read_text(encoding="utf-8")
+di = (root / ".dockerignore").read_text(encoding="utf-8")
+if "nukerat-1.11.1" not in gi or "nukerat-1.11.1" not in di:
+    print("nukerat-1.11.1 must be quarantined in both .gitignore and .dockerignore", file=sys.stderr)
+    bad += 1
+if "skills/edr-bypass-re" not in di:
+    print("skills/edr-bypass-re must be excluded in .dockerignore", file=sys.stderr)
+    bad += 1
+
+if bad:
+    sys.exit(1)
+print(f"Validated {sha_count} SHA-256 pins, zero @latest in Dockerfile.from-source, zero curl|sh in CI")
+PY
+then
+  pass "Supply-chain pins & static CI guards valid"
+else
+  fail "Supply-chain pin / static guard checks failed"
 fi
 
 echo
@@ -194,6 +276,9 @@ if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; 
       fi
       if [[ -f docker-compose.gvisor.yml ]]; then
         docker compose -f docker-compose.yml -f docker-compose.gvisor.yml --profile browser config --quiet
+      fi
+      if [[ -f docker-compose.apparmor.yml ]]; then
+        docker compose -f docker-compose.yml -f docker-compose.apparmor.yml --profile browser config --quiet
       fi
     ); then
       pass "Unified root docker-compose.yml valid (all profiles)"

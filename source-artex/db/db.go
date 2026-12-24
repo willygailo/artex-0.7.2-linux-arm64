@@ -623,7 +623,7 @@ func (d *DB) seedDefaultInterceptRulesV2() error {
 			pattern:  `(?i)(curl|wget|nc|ncat)\b[^|]*\b(\|\s*(curl|wget|nc))`,
 			action:   "deny",
 			message:  "Suspected data exfiltration pipeline denied (command output piped to curl/wget/nc)",
-			enabled:  false,
+			enabled:  true,
 			priority: 80,
 		},
 	}

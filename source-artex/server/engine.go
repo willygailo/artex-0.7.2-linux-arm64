@@ -1038,18 +1038,22 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 			}
 			blockRules, err := e.m.assets.ListAssetInterceptRules()
 			if err != nil {
-				return false, ""
+				return true, "Scope rule lookup failed (fail-closed); command blocked pending DB recovery."
 			}
 			var allowRules []db.AssetInterceptRule
 			var roe *db.TaskRoE
 			if wTaskID > 0 {
-				if tb, ta, err := e.m.assets.TaskInterceptRulesSplit(wTaskID); err == nil {
-					blockRules = append(blockRules, tb...)
-					allowRules = ta
+				tb, ta, err := e.m.assets.TaskInterceptRulesSplit(wTaskID)
+				if err != nil {
+					return true, "Task scope rule lookup failed (fail-closed); command blocked pending DB recovery."
 				}
-				if r, err := e.m.assets.GetTaskRoE(wTaskID); err == nil {
-					roe = r
+				blockRules = append(blockRules, tb...)
+				allowRules = ta
+				r, rerr := e.m.assets.GetTaskRoE(wTaskID)
+				if rerr != nil {
+					return true, "Task RoE lookup failed (fail-closed); command blocked pending DB recovery."
 				}
+				roe = r
 			}
 			blocked, reason, overridden := guard.CheckCommandTargets(cmd, blockRules, allowRules, roe, time.Now())
 			if overridden {

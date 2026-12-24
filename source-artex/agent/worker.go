@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -88,6 +89,19 @@ type Worker struct {
 	// roleProvFn optionally resolves a dedicated LLM provider for a Swarm
 	// specialist role (agents.llm_profile_id). nil return = inherit w.prov.
 	roleProvFn func(agentKey string) llm.Provider
+	// roleLLMFn optionally resolves full per-specialist LLM settings (provider,
+	// model, compaction window, non-streaming, max tokens). Takes precedence over roleProvFn.
+	roleLLMFn func(agentKey string) *RoleLLMConfig
+}
+
+// RoleLLMConfig bundles all profile settings for a Swarm specialist role so
+// compaction windows, streaming flags, and maxTokens match the active provider.
+type RoleLLMConfig struct {
+	Provider     llm.Provider
+	Model        string
+	WindowTokens int
+	NonStreaming *bool
+	MaxTokens    int
 }
 
 // WorkerSessionID returns the stable transcript key used by a worker intent.
@@ -132,6 +146,9 @@ func (w *Worker) SetMaxTokens(fn func() int) { w.maxTokensFn = fn }
 
 // SetRoleProviderResolver installs an optional per-specialist LLM provider lookup.
 func (w *Worker) SetRoleProviderResolver(fn func(agentKey string) llm.Provider) { w.roleProvFn = fn }
+
+// SetRoleLLMResolver installs an optional full per-specialist LLM config lookup.
+func (w *Worker) SetRoleLLMResolver(fn func(agentKey string) *RoleLLMConfig) { w.roleLLMFn = fn }
 
 func (w *Worker) maxTokens() int {
 	if w.maxTokensFn == nil {
@@ -375,7 +392,9 @@ func (w *Worker) ExecuteWithMessage(ctx context.Context, name string, taskID int
 
 func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.AssetStore, ts *db.ExplorationStore, intent *db.Node, hooks harness.HookRunner, emit func(db.Activity), enr EnrichTrigger, notifyFinding func(int64, string), requestID, message string) (harness.TerminalReason, WriteCounts, error) {
 	runDir := ensureRunDir(w.workDir, taskID, intent.ID)
+	agentKey := IntentRole(intent)
 	tsx := NewToolSet(ts, name)
+	tsx.SetRole(agentKey)
 	tsx.SetRunDir(runDir)
 	tsx.SetFindingRecorder(w.findingRecorder)
 	tsx.SetTaskID(taskID)
@@ -387,14 +406,14 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	tsx.SetOwnerNode(intent.ID)         // assets this worker discovers anchor to its intent → visible to the task
 	tsx.SetEnrich(enr)                  // async DNS/HTTP auto-completion for assets this worker writes
 	tsx.SetNotifyFinding(notifyFinding) // report_finding 落库时当场唤醒 planner，带上「哪个意图+finding」
-	// base = built-in worker tools ∪ host tools (traffic) ∪ default tools (incl. Bash);
-	// then augment with the agent's visible skills/MCP. During the SDK settlement
-	// phase, Bash is hidden via Settlement.DisabledTools (no local gating needed).
+	// base = built-in worker tools ∪ host tools (traffic) ∪ default tools (incl. Bash
+	// except for post-verification non-probing defensive roles with DisableBash=true).
 	base := append(tsx.WorkerTools(), w.extraTools...)
-	// worker 刻意不给 MultiEdit/Glob/Grep：文件精改用 Edit、检索走 Bash(grep/find)，
-	// 收敛工具面、减少低价值调用。其余 SDK 默认工具(Read/Write/Edit/LS/Bash/Sleep)照常。
-	base = append(base, defaultToolsExcept("MultiEdit", "Glob", "Grep")...)
-	agentKey := IntentRole(intent)
+	if sr, ok := LookupSwarmRole(agentKey); ok && sr.DisableBash {
+		base = append(base, defaultToolsExcept("MultiEdit", "Glob", "Grep", "Bash")...)
+	} else {
+		base = append(base, defaultToolsExcept("MultiEdit", "Glob", "Grep")...)
+	}
 	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts), IntentID: intent.ID})
 	tools, def, cleanup := AugmentTools(ctx, agentKey, base)
 	defer cleanup()
@@ -446,9 +465,27 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		settle = wrapupSettlementForTask(agentKey, []string{"Bash"}, clamped)
 	}
 	prov := w.prov
-	if w.roleProvFn != nil && agentKey != "" && agentKey != "worker" {
-		if rp := w.roleProvFn(agentKey); rp != nil {
-			prov = rp
+	compWin := w.compactionWindow()
+	nonStream := w.nonStreaming()
+	maxTok := w.maxTokens()
+	if agentKey != "" && agentKey != "worker" {
+		if w.roleLLMFn != nil {
+			if cfg := w.roleLLMFn(agentKey); cfg != nil && cfg.Provider != nil {
+				prov = cfg.Provider
+				if cfg.WindowTokens > 0 {
+					compWin = cfg.WindowTokens
+				}
+				if cfg.NonStreaming != nil {
+					nonStream = *cfg.NonStreaming
+				}
+				if cfg.MaxTokens > 0 {
+					maxTok = cfg.MaxTokens
+				}
+			}
+		} else if w.roleProvFn != nil {
+			if rp := w.roleProvFn(agentKey); rp != nil {
+				prov = rp
+			}
 		}
 	}
 	opts := agentcore.Options{
@@ -488,10 +525,10 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		// large tool output spills to cmd-output/ with a head + pointer (SDK tool.Capture);
 		// full output preserved on disk. 截断上限用 SDK 默认(30000 字符)。
 		ToolOutputDir: cmdOutDir(runDir),
-		Compaction:    compactionConfig(w.compactionWindow()), // long tool-heavy runs stay within the window
-		Todos:         actool.NewTodoStore(),                  // 会话级临时待办（TodoWrite），纯规划用，退出即丢
-		NonStreaming:  w.nonStreaming(),                       // 该 profile 选非流式时走 Provider.Complete
-		MaxTokens:     w.maxTokens(),                          // 0 = 不发上限,由服务端默认值决定
+		Compaction:    compactionConfig(compWin), // long tool-heavy runs stay within the active profile window
+		Todos:         actool.NewTodoStore(),     // 会话级临时待办（TodoWrite），纯规划用，退出即丢
+		NonStreaming:  nonStream,                 // active profile non-streaming setting
+		MaxTokens:     maxTok,                    // 0 = no cap, let endpoint decide
 	}
 	if hooks != nil { // typed-nil guard: only set when concrete (avoids harness panic)
 		opts.Hooks = hooks
@@ -528,7 +565,9 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// restarting from scratch.
 	alreadyRecorded := false
 	if w.tx != nil {
-		_ = s.Resume(opts.SessionID)
+		if err := s.Resume(opts.SessionID); err != nil {
+			log.Printf("[worker] resume session=%s failed (starting fresh): %v", opts.SessionID, err)
+		}
 		alreadyRecorded = requestID != "" && hasWorkerChatMessage(s.Messages(), requestID)
 		if len(s.Messages()) > 0 && message == "" {
 			seedUnlockFromHistory(s.Messages(), def.UnlockSkill)

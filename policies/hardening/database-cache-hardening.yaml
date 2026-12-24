@@ -1,0 +1,18 @@
+domain: Database & Cache Hardening
+slug: database-cache-hardening
+version: "1.0"
+controls:
+  - id: DB-01
+    title: Isolate database and cache services on internal-only networks
+    severity: critical
+    keywords: [postgres, postgresql, mysql, mariadb, mongodb, redis, memcached, database, port 5432, port 6379, port 27017]
+    frameworks: [CIS-Docker, NIST-800-53:SC-7, CWE-668]
+    remediation: Remove public host port mappings, attach data stores to internal-only Docker/VPC networks, and restrict ingress to authorized application workloads only.
+    snippet: "networks:\n  db-net:\n    internal: true"
+  - id: DB-02
+    title: Enforce strong authentication, least-privilege roles, and TLS in transit
+    severity: high
+    keywords: [sslmode, requirepass, unauthenticated redis, mongodb auth, pg_hba, db uri]
+    frameworks: [CIS-PostgreSQL, OWASP-ASVS:V6, CWE-319]
+    remediation: Require unique CSPRNG passwords (never passed via CLI argv), disable default superuser app logins, and enforce TLS (sslmode=verify-full) outside isolated networks.
+    snippet: "ARTEX_PG_SSLMODE=verify-full"

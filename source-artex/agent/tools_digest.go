@@ -118,7 +118,7 @@ func (t *ToolSet) resolveDigest(id int64) (*db.Node, *db.ExplorationStore, int64
 // a distinct tool from node_detail because it returns a LIST of members, not one
 // node's full detail.
 func (t *ToolSet) expandDigest() actool.CoreTool {
-	return t.writeExpTool("expand_digest",
+	return t.readExpTool("expand_digest",
 		"Expand a cold digest: returns a compact list of its folded members (id/summary/state/confidence), matching the shape of recent_facts/recent_done_intents in graph_overview. Use node_detail(member_id) for full details/evidence of any member.",
 		map[string]any{
 			"type": "object",

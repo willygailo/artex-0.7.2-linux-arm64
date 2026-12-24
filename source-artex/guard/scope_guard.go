@@ -126,7 +126,7 @@ func ExtractAllCommandTargets(cmd string) (domains, ips, urls []string) {
 // against all active asset block/allow rules and optional RoE authorization.
 // Returns (blocked, reason, overridden).
 func CheckCommandTargets(cmd string, blockRules, allowRules []db.AssetInterceptRule, roe *db.TaskRoE, now time.Time) (blocked bool, reason string, overridden bool) {
-	if strings.TrimSpace(cmd) == "" || len(blockRules) == 0 {
+	if strings.TrimSpace(cmd) == "" || (len(blockRules) == 0 && len(allowRules) == 0) {
 		return false, "", false
 	}
 	domains, ips, urls := ExtractAllCommandTargets(cmd)

@@ -7,10 +7,29 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"text/template"
 	"time"
 )
+
+var (
+	reWebhookPrivateKey = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
+	reWebhookToken      = regexp.MustCompile(`\b(?:AKIA|ASIA|AROA|AIDA)[0-9A-Z]{16}\b|\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{22,}\b|\bglpat-[A-Za-z0-9\-_]{16,}\b|\bsk-(?:proj-|ant-|svcacct-)?[A-Za-z0-9_\-]{20,}\b|\bAIza[0-9A-Za-z\-_]{35}\b|\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b`)
+	reWebhookAuthHdr    = regexp.MustCompile(`(?i)\b((?:Authorization\s*:\s*(?:Bearer|Basic|Digest|Token)|X-API-Key\s*:|Api-Key\s*:)\s*)([^\r\n"']+)`)
+)
+
+// redactWebhookSecrets masks credentials locally without importing package guard
+// (avoids db -> notify -> guard -> db import cycle).
+func redactWebhookSecrets(s string) string {
+	if s == "" {
+		return s
+	}
+	s = reWebhookPrivateKey.ReplaceAllString(s, "[REDACTED_PRIVATE_KEY]")
+	s = reWebhookToken.ReplaceAllString(s, "[REDACTED]")
+	s = reWebhookAuthHdr.ReplaceAllString(s, "${1}[REDACTED]")
+	return s
+}
 
 // webhookChannel 是通用 Webhook 适配器：用户自定 URL、方法、请求头与 JSON 模板。
 // 它的存在让本功能不必为 Slack / Mattermost / Discord / 自建系统各写一个实现——
@@ -153,7 +172,11 @@ func renderWebhookBody(tpl string, m Message) (string, error) {
 	if err := t.Execute(&buf, newWebhookTemplateData(m)); err != nil {
 		return "", fmt.Errorf("failed to render request body template: %w", err)
 	}
-	return buf.String(), nil
+	const maxWebhookBody = 256 * 1024
+	if buf.Len() > maxWebhookBody {
+		return "", fmt.Errorf("rendered request body exceeds %d byte limit", maxWebhookBody)
+	}
+	return redactWebhookSecrets(buf.String()), nil
 }
 
 // parseWebhookTemplate 解析模板。
@@ -195,23 +218,23 @@ var webhookTemplateFuncs = template.FuncMap{
 
 func newWebhookTemplateData(m Message) webhookTemplateData {
 	d := webhookTemplateData{
-		Title:   markdownTitle(m),
+		Title:   redactWebhookSecrets(markdownTitle(m)),
 		Batch:   m.Batch,
 		Count:   len(m.Items),
-		HomeURL: m.HomeURL,
+		HomeURL: redactWebhookSecrets(m.HomeURL),
 		SentAt:  time.Now().Format(time.RFC3339),
 		Items:   make([]webhookItem, 0, len(m.Items)),
 	}
 	for _, it := range m.Items {
 		wi := webhookItem{
 			FindingID:     it.FindingID,
-			Name:          it.Name,
+			Name:          redactWebhookSecrets(it.Name),
 			VulnClass:     it.VulnClass,
 			Severity:      it.Severity,
 			SeverityLabel: SeverityLabel(it.Severity),
-			Summary:       it.Summary,
+			Summary:       redactWebhookSecrets(it.Summary),
 			Assets:        append([]string{}, it.Assets...),
-			DetailURL:     it.DetailURL,
+			DetailURL:     redactWebhookSecrets(it.DetailURL),
 			FromStatus:    it.FromStatus,
 			ToStatus:      it.ToStatus,
 		}

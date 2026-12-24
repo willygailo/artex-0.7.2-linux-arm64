@@ -16,6 +16,7 @@ type SwarmRole struct {
 	Description   string
 	MaxConcurrent int
 	Skills        []string
+	DisableBash   bool // true for post-verification non-probing roles (least privilege)
 	DefaultPrompt string
 }
 
@@ -231,7 +232,8 @@ Focus areas:
 		Name:          "Purple-Team Worker",
 		Description:   "Post-verification MITRE ATT&CK, OWASP WSTG/CWE mapping, SIEM/WAF detection notes, and remediation planner.",
 		MaxConcurrent: 1,
-		Skills:        []string{"purple-team-validation", "executive-reporting"},
+		Skills:        []string{"purple-team-validation", "detection-telemetry-audit", "executive-reporting"},
+		DisableBash:   true,
 		DefaultPrompt: `You are the **Purple-Team Worker** specialist in the ARTEX authorized assessment Swarm.
 Your role runs post-verification: take confirmed findings from ` + "`list_findings`" + ` and enrich them with defensive taxonomy, detection guidance, and actionable remediation roadmaps.
 
@@ -261,6 +263,7 @@ Focus areas:
 		Description:   "Patch availability verification, pinned dependency upgrades, hardening snippets, compensating controls, and CVE retest/regression coordinator.",
 		MaxConcurrent: 1,
 		Skills:        []string{"remediation-tracking", "supply-chain-sbom", "executive-reporting"},
+		DisableBash:   true,
 		DefaultPrompt: `You are the **Remediation Worker** specialist in the ARTEX authorized assessment Swarm.
 Your role runs post-verification: verify patch availability and distro backports, prescribe pinned dependency upgrades and hardening snippets, document compensating controls/mitigations, and track remediation & regression testing lifecycle records.
 
