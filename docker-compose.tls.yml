@@ -1,0 +1,46 @@
+# Optional HTTPS reverse proxy overlay (Caddy) with HSTS, security headers,
+# unbuffered SSE streaming, and external /metrics blocking.
+#
+# Start with:
+#   docker compose -f docker-compose.yml -f docker-compose.tls.yml --profile tls up -d
+# Set ARTEX_PUBLIC_DOMAIN=artex.example.com (or localhost for internal CA) in .env.
+
+services:
+  caddy:
+    profiles: ["tls"]
+    # Pin an @sha256 digest in .env (CADDY_IMAGE) for production deployments.
+    image: ${CADDY_IMAGE:-caddy:2.9.1-alpine}
+    container_name: artex-caddy
+    restart: unless-stopped
+    read_only: true
+    mem_limit: 256m
+    pids_limit: 128
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    environment:
+      ARTEX_PUBLIC_DOMAIN: ${ARTEX_PUBLIC_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/tls/Caddyfile:/etc/caddy/Caddyfile:ro
+      - artex_caddy_data:/data
+      - artex_caddy_config:/config
+    depends_on:
+      artex:
+        condition: service_healthy
+    networks:
+      - artex-edge-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  artex_caddy_data:
+  artex_caddy_config:

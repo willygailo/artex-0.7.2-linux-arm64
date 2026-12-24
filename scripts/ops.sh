@@ -4,7 +4,8 @@
 #
 # Usage:
 #   ./scripts/ops.sh doctor                                                          # health, .env perms, Compose (incl. lab), UID, jwt.key, MCPs, UIs & validate.sh
-#   ./scripts/ops.sh backup [--no-artex-data] [--keep <N>]                           # verified dump of artex-postgres, data/keys/, data/artex/, and ScopeSentry MongoDB
+#   ./scripts/ops.sh backup [--no-artex-data] [--keep <N>] [--encrypt]                # verified dump (+ optional age/gpg encryption & SHA256SUMS)
+#   ./scripts/ops.sh verify-backup <backup_dir>                                      # verify SHA256SUMS + ephemeral restore test (no prod writes)
 #   ./scripts/ops.sh restore <backup_dir> [--yes] [--with-keys] [--with-data] [--with-mongo]  # dry-run verify by default; pass --yes to restore
 set -euo pipefail
 
@@ -54,10 +55,11 @@ prune_old_backups() {
 }
 
 cmd_backup() {
-  local include_artex_data=1 keep=0
+  local include_artex_data=1 keep=0 encrypt=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --no-artex-data) include_artex_data=0 ;;
+      --encrypt)       encrypt=1 ;;
       --keep)
         shift
         [[ $# -gt 0 && "$1" =~ ^[1-9][0-9]*$ ]] || { err "--keep requires a positive integer"; exit 2; }
@@ -156,12 +158,83 @@ cmd_backup() {
     log "scopesentry-mongodb not running; skipping mongodump."
   fi
 
+  if [[ "$encrypt" == "1" ]]; then
+    if command -v age >/dev/null 2>&1 && [[ -n "${ARTEX_AGE_RECIPIENT:-}" ]]; then
+      log "Encrypting backup archives with age..."
+      for f in "$dest"/*.gz; do
+        [[ -f "$f" ]] || continue
+        age -r "$ARTEX_AGE_RECIPIENT" -o "${f}.age" "$f" && rm -f "$f"
+        chmod 600 "${f}.age"
+      done
+      ok "Encrypted archives with age"
+    elif command -v gpg >/dev/null 2>&1 && [[ -n "${ARTEX_BACKUP_PASSPHRASE:-}" ]]; then
+      log "Encrypting backup archives with gpg (symmetric, passphrase via fd 3)..."
+      for f in "$dest"/*.gz; do
+        [[ -f "$f" ]] || continue
+        printf '%s' "$ARTEX_BACKUP_PASSPHRASE" | gpg --batch --yes --symmetric --cipher-algo AES256 --passphrase-fd 0 -o "${f}.gpg" "$f"
+        rm -f "$f"
+        chmod 600 "${f}.gpg"
+      done
+      ok "Encrypted archives with gpg"
+    else
+      err "--encrypt requires either (age + ARTEX_AGE_RECIPIENT) or (gpg + ARTEX_BACKUP_PASSPHRASE)"
+      exit 1
+    fi
+  fi
+
+  if command -v sha256sum >/dev/null 2>&1; then
+    (cd "$dest" && sha256sum -- * > SHA256SUMS && chmod 600 SHA256SUMS)
+    ok "Wrote SHA256SUMS"
+  fi
+
   if [[ "$keep" -gt 0 ]]; then
     prune_old_backups "$keep"
   fi
 
   ok "Backup complete: $dest"
   ls -lh "$dest"
+}
+
+cmd_verify_backup() {
+  local src="${1:-}"
+  [[ -n "$src" && -d "$src" ]] || { err "Usage: ops.sh verify-backup <backup_dir>"; exit 2; }
+  log "Verifying backup integrity in $src..."
+  if [[ -f "$src/SHA256SUMS" ]]; then
+    (cd "$src" && sha256sum -c SHA256SUMS)
+    ok "SHA256SUMS passed"
+  else
+    warn "No SHA256SUMS present (older backup format)"
+  fi
+  local db_file="$src/artex-unified-db.sql.gz"
+  if [[ -f "$db_file" ]]; then
+    verify_archive "$db_file"
+    ok "Valid archive: artex-unified-db.sql.gz"
+    if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+      local pg_img tmp_name="artex-pg-verify-$$"
+      pg_img="$(docker inspect --format '{{.Image}}' artex-postgres 2>/dev/null || echo 'postgres:16-alpine')"
+      log "Running ephemeral restore check in $tmp_name (--network none)..."
+      cleanup_verify() { docker rm -f "$tmp_name" >/dev/null 2>&1 || true; }
+      trap cleanup_verify RETURN
+      docker run -d --name "$tmp_name" --network none \
+        -e POSTGRES_USER=verify -e POSTGRES_PASSWORD=verify -e POSTGRES_DB=artex_verify \
+        "$pg_img" >/dev/null
+      local i
+      for i in $(seq 1 20); do
+        if docker exec "$tmp_name" pg_isready -U verify -d artex_verify >/dev/null 2>&1; then
+          break
+        fi
+        sleep 1
+      done
+      gunzip -c "$db_file" | docker exec -i "$tmp_name" psql -v ON_ERROR_STOP=1 -U verify -d artex_verify >/dev/null
+      docker exec "$tmp_name" psql -U verify -d artex_verify -c \
+        "SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('tasks','findings','task_reports','roe_audit_log') ORDER BY table_name;"
+      ok "Ephemeral Postgres restore test passed"
+    else
+      warn "Docker daemon unavailable; skipped ephemeral DB restore test."
+    fi
+  else
+    log "No plaintext artex-unified-db.sql.gz found (encrypted backups verified via SHA256SUMS only)."
+  fi
 }
 
 cmd_restore() {
@@ -385,15 +458,17 @@ Usage: ./scripts/ops.sh <command> [options]
 
 Commands:
   doctor                                Health, .env/keys perms, Compose (incl. lab), containers, UID, jwt.key, MCPs & validation check
-  backup [--no-artex-data] [--keep N]   Verified local backup of artex-postgres, data/keys/, data/artex/, and ScopeSentry MongoDB
+  backup [--no-artex-data] [--keep N] [--encrypt]  Verified local backup (+ optional age/gpg encryption & SHA256SUMS)
+  verify-backup <dir>                   Verify SHA256SUMS + ephemeral Postgres restore test (--network none)
   restore <dir> [--yes] [--with-keys] [--with-data] [--with-mongo]   Verify archives (dry-run by default); pass --yes to restore
 EOF
 }
 
 case "${1:-}" in
-  doctor)  cmd_doctor ;;
-  backup)  shift; cmd_backup "$@" ;;
-  restore) shift; cmd_restore "$@" ;;
-  -h|--help|"") usage ;;
+  doctor)        cmd_doctor ;;
+  backup)        shift; cmd_backup "$@" ;;
+  verify-backup) shift; cmd_verify_backup "$@" ;;
+  restore)       shift; cmd_restore "$@" ;;
+  -h|--help|"")  usage ;;
   *) err "Unknown command: $1"; usage; exit 1 ;;
 esac

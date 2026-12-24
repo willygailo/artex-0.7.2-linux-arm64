@@ -425,13 +425,19 @@ func extractToken(r *http.Request) string {
 	return ""
 }
 
-// extractTokenForRequest allows ?token= strictly on SSE streaming routes so bearer
-// tokens are never accepted in URL query strings on regular REST endpoints.
+func legacySSETokenDisabled() bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("ARTEX_DISABLE_LEGACY_SSE_TOKEN")))
+	return v == "1" || v == "true" || v == "on" || v == "yes"
+}
+
+// extractTokenForRequest allows ?token= strictly on SSE streaming routes (unless
+// ARTEX_DISABLE_LEGACY_SSE_TOKEN=1) so bearer tokens are never accepted in URL
+// query strings on regular REST endpoints.
 func extractTokenForRequest(r *http.Request) string {
 	if tok := extractToken(r); tok != "" {
 		return tok
 	}
-	if isSSEPath(r.URL.Path) {
+	if isSSEPath(r.URL.Path) && !legacySSETokenDisabled() {
 		return r.URL.Query().Get("token")
 	}
 	return ""
@@ -651,6 +657,7 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		defaultLoginLimiter.recordFailure(ip, now)
+		recordAuthFailure()
 		writeErr(w, 401, "Invalid username or password")
 		return
 	}
@@ -665,6 +672,7 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password)); err != nil {
 		defaultLoginLimiter.recordFailure(ip, now)
+		recordAuthFailure()
 		writeErr(w, 401, "Invalid username or password")
 		return
 	}

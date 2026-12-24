@@ -74,8 +74,40 @@ function cooldownText(secs: number) {
 // 一个配置在卡片上显示的「是否正常」。没填 Key 的配置根本发不出请求，比熔断更该先说；
 // 其余状态来自轮询的熔断记录（轮询关着时不会产生新记录，此时「正常」= 没有已知故障）。
 type Health = { label: string; cls: string; hint?: string };
+function isLocalLLMUrl(raw?: string): boolean {
+  if (!raw) return false;
+  try {
+    const u = new URL(raw);
+    const h = u.hostname.toLowerCase();
+    return (
+      h === "localhost" ||
+      h === "127.0.0.1" ||
+      h === "::1" ||
+      h === "ollama" ||
+      h === "vllm" ||
+      h === "llama" ||
+      h === "llama-cpp" ||
+      h === "host.docker.internal" ||
+      h.endsWith(".local") ||
+      h.endsWith(".internal") ||
+      /^10\./.test(h) ||
+      /^192\.168\./.test(h) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(h)
+    );
+  } catch {
+    return false;
+  }
+}
+
 function healthOf(p: LLMProfile, m?: LLMPoolMember): Health {
   if (!p.api_key_hint) {
+    if (p.format !== "anthropic" && isLocalLLMUrl(p.base_url)) {
+      return {
+        label: "Local (no key)",
+        cls: "border-sky-500/50 text-sky-600 dark:text-sky-400",
+        hint: "Local OpenAI-compatible endpoint; API key optional",
+      };
+    }
     return {
       label: "No API Key",
       cls: "border-muted-foreground/40 text-muted-foreground",
@@ -326,6 +358,7 @@ function ProfileSheet({
   const [sessionHeaderKey, setSessionHeaderKey] = React.useState(""); // 自定义会话头名;空=不发送
   const [retry, setRetry] = React.useState<LLMRetryOverride>(ZERO_OVERRIDE); // 本配置的重试覆盖;全 0=跟随全局
   const [testing, setTesting] = React.useState(false);
+  const [doctoring, setDoctoring] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
   const [models, setModels] = React.useState<string[]>([]);
   const [loadingModels, setLoadingModels] = React.useState(false);
@@ -408,6 +441,41 @@ function ProfileSheet({
       toast.error(`Test error: ${(e as Error).message}`);
     } finally {
       setTesting(false);
+    }
+  }
+
+  async function runDoctor() {
+    if (doctoring) return;
+    setDoctoring(true);
+    try {
+      const rep = await api.llmDoctor({
+        provider: format,
+        model,
+        base_url: baseUrl,
+        api_key: apiKey,
+        proxy,
+        context_window_k: Number(cw) || 0,
+        thinking_type: toStore(thinkingType),
+        reasoning_effort: toStore(effort),
+        profile_id: profileId,
+        streaming,
+        session_header_key: sessionHeaderKey.trim(),
+      });
+      if (rep.ok && rep.tool_call_ok && rep.json_valid) {
+        toast.success(`LLM Doctor PASS · ${rep.latency_ms}ms · ${rep.recommended_role}`, {
+          description: rep.local_endpoint ? "Local endpoint verified for structured tool calling." : "Structured tool calling verified.",
+        });
+      } else if (rep.ok) {
+        toast.warning(`LLM Doctor PARTIAL · ${rep.latency_ms}ms · ${rep.recommended_role}`, {
+          description: rep.warnings?.[0] ?? "Tool-call probe did not pass; use for lightweight workers only.",
+        });
+      } else {
+        toast.error(`LLM Doctor FAIL: ${rep.error ?? "Unreachable"}`);
+      }
+    } catch (e) {
+      toast.error(`Doctor error: ${(e as Error).message}`);
+    } finally {
+      setDoctoring(false);
     }
   }
 
@@ -557,6 +625,48 @@ function ProfileSheet({
               value={baseUrl}
               onChange={(e) => setBaseUrl(e.target.value)}
             />
+            <div className="flex flex-wrap gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-6 px-2 text-xs"
+                onClick={() => {
+                  setFormat("openai");
+                  setBaseUrl("http://ollama:11434/v1");
+                  if (!model) setModel("qwen2.5:7b-instruct");
+                  if (cw === "0") setCw("32");
+                }}
+              >
+                Ollama (Docker)
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-6 px-2 text-xs"
+                onClick={() => {
+                  setFormat("openai");
+                  setBaseUrl("http://127.0.0.1:8080/v1");
+                  if (cw === "0") setCw("32");
+                }}
+              >
+                llama.cpp
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-6 px-2 text-xs"
+                onClick={() => {
+                  setFormat("openai");
+                  setBaseUrl("http://vllm:8000/v1");
+                  if (cw === "0") setCw("64");
+                }}
+              >
+                vLLM
+              </Button>
+            </div>
           </div>
 
           <div className="grid gap-2">
@@ -756,6 +866,10 @@ function ProfileSheet({
           <Button variant="outline" onClick={testConnection} disabled={testing}>
             {testing ? <Loader2Icon className="animate-spin" /> : <PlugZapIcon />}
             {testing ? "Testing…" : "Test Connection"}
+          </Button>
+          <Button variant="outline" onClick={runDoctor} disabled={doctoring} title="Verify structured JSON tool-calling compliance">
+            {doctoring ? <Loader2Icon className="animate-spin" /> : <ZapIcon />}
+            {doctoring ? "Checking…" : "LLM Doctor"}
           </Button>
           <Button onClick={save} disabled={saving} className="flex-1">
             {saving && <Loader2Icon className="animate-spin" />}

@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { api, sseUrl } from "@/lib/api";
+import { api, openAuthedEventSource } from "@/lib/api";
 import type { TaskSwarmStatus } from "@/lib/types";
 
 const WAVE_LABELS: Record<number, string> = {
@@ -52,15 +52,15 @@ export function SwarmStatusCard({ taskId }: { taskId: string }) {
 
   React.useEffect(() => {
     void load();
-    let es: EventSource | null = null;
-    try {
-      es = new EventSource(sseUrl(`/api/exploration/activity/stream?task=${encodeURIComponent(taskId)}&since=0`));
-      es.onopen = () => setSseLive(true);
-      es.onmessage = () => scheduleRefresh();
-      es.onerror = () => setSseLive(false);
-    } catch {
-      setSseLive(false);
-    }
+    const closeSSE = openAuthedEventSource(
+      `/api/exploration/activity/stream?task=${encodeURIComponent(taskId)}&since=0`,
+      (es) => {
+        es.onopen = () => setSseLive(true);
+        es.onmessage = () => scheduleRefresh();
+        es.onerror = () => setSseLive(false);
+      },
+      () => setSseLive(false),
+    );
     const timer = setInterval(() => {
       void load();
     }, 10000);
@@ -70,7 +70,7 @@ export function SwarmStatusCard({ taskId }: { taskId: string }) {
         clearTimeout(refreshTimer.current);
         refreshTimer.current = null;
       }
-      es?.close();
+      closeSSE();
     };
   }, [taskId, load, scheduleRefresh]);
 

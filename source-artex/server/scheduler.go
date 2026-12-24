@@ -128,6 +128,32 @@ func (sc *Scheduler) step() {
 	sc.fireTaskTimeouts(triggers)
 	sc.fireToolCalls(triggers)
 	sc.fireTaskCreates(triggers)
+	sc.warnExpiringRoE()
+}
+
+// warnExpiringRoE logs a periodic warning once per task per hour if an active
+// task_roe override will expire within 24 hours (never extends or bypasses RoE).
+func (sc *Scheduler) warnExpiringRoE() {
+	rows, err := sc.pg.Query(`SELECT task_id, expires_at FROM task_roe WHERE expires_at > now() AND expires_at <= now() + interval '24 hours'`)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var taskID int64
+		var exp time.Time
+		if rows.Scan(&taskID, &exp) != nil {
+			continue
+		}
+		key := fmt.Sprintf("roe_warn_%d", taskID)
+		if last := sc.mustState(key); last != "" {
+			if ts, pErr := time.Parse(time.RFC3339, last); pErr == nil && time.Since(ts) < time.Hour {
+				continue
+			}
+		}
+		_ = sc.pg.SetSchedState(key, time.Now().UTC().Format(time.RFC3339))
+		log.Printf("[roe] warning: task #%d authorization expires at %s (<24h remaining)", taskID, exp.UTC().Format(time.RFC3339))
+	}
 }
 
 // fireIntervals fires triggers whose interval has elapsed since last_fire.

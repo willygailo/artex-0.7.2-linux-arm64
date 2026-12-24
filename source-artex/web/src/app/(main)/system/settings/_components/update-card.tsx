@@ -16,7 +16,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
-import { api, sseUrl } from "@/lib/api";
+import { api, openAuthedEventSource } from "@/lib/api";
 import type { UpdateCheck, UpdateProgress } from "@/lib/types";
 
 /** 等待新版本上线的最长时间。一次升级要经过三次进程启动（暂存 → 换装 → 新版），
@@ -99,33 +99,31 @@ export function UpdateCard() {
 
   // 订阅更新进度。SSE 不走 Next 的 /api 重写（那层会缓冲，事件推不出来）。
   const openStream = React.useCallback(
-    (fromVersion: string) => {
-      const es = new EventSource(sseUrl("/api/update/stream"));
-      es.onmessage = (ev) => {
-        let p: UpdateProgress;
-        try {
-          p = JSON.parse(ev.data) as UpdateProgress;
-        } catch {
-          return;
-        }
-        setProgress(p);
-        if (p.phase === "failed") {
+    (fromVersion: string): (() => void) => {
+      return openAuthedEventSource("/api/update/stream", (es) => {
+        es.onmessage = (ev) => {
+          let p: UpdateProgress;
+          try {
+            p = JSON.parse(ev.data) as UpdateProgress;
+          } catch {
+            return;
+          }
+          setProgress(p);
+          if (p.phase === "failed") {
+            es.close();
+            setBusy(false);
+            toast.error("Update failed: " + (p.error || p.message));
+            return;
+          }
+          if (p.phase === "staged") {
+            es.close();
+            void waitForNewVersion(fromVersion);
+          }
+        };
+        es.onerror = () => {
           es.close();
-          setBusy(false);
-          toast.error("Update failed: " + (p.error || p.message));
-          return;
-        }
-        if (p.phase === "staged") {
-          es.close();
-          void waitForNewVersion(fromVersion);
-        }
-      };
-      es.onerror = () => {
-        // 进程退出时 SSE 必然断开。如果已经进入等待重启，这属于正常现象，
-        // 交给 /api/health 轮询继续判定即可。
-        es.close();
-      };
-      return es;
+        };
+      });
     },
     [waitForNewVersion],
   );
@@ -145,9 +143,9 @@ export function UpdateCard() {
 
     setBusy(true);
     setProgress({ phase: "downloading", percent: 0, message: "Preparing…" });
-    const es = openStream(from);
+    const closeStream = openStream(from);
     api.applyUpdate().catch((e) => {
-      es.close();
+      closeStream();
       setBusy(false);
       setProgress(null);
       toast.error("Failed to start update: " + (e as Error).message);

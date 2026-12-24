@@ -67,6 +67,7 @@ func (d *DB) EnsureAuthSchema() error {
 		)`,
 		`ALTER TABLE task_reports ADD COLUMN IF NOT EXISTS findings_json TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE task_reports ADD COLUMN IF NOT EXISTS csv_body TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE task_reports ADD COLUMN IF NOT EXISTS bundle_sha256 TEXT NOT NULL DEFAULT ''`,
 	}
 	for _, stmt := range stmts {
 		if _, err := d.Exec(stmt); err != nil {
@@ -163,6 +164,123 @@ func (d *DB) RecordRoEAudit(ctx context.Context, entry RoEAuditEntry) error {
 		VALUES ($1, $2, $3, $4, $5, $6)
 	`, entry.TaskID, actor, strings.TrimSpace(entry.Action), strings.TrimSpace(entry.AuthRef), strings.TrimSpace(entry.Profile), strings.TrimSpace(entry.Note))
 	return err
+}
+
+// ValidAuthRole validates supported RBAC roles.
+func ValidAuthRole(role string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "admin", "operator", "approver", "viewer":
+		return strings.ToLower(strings.TrimSpace(role)), true
+	default:
+		return "", false
+	}
+}
+
+// ListApprovalUsers lists all optional RBAC accounts without password hashes.
+func (d *DB) ListApprovalUsers() ([]AuthUser, error) {
+	if d == nil {
+		return []AuthUser{}, nil
+	}
+	rows, err := d.Query(`SELECT id, username, role, disabled, created_at FROM approval_users ORDER BY id ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]AuthUser, 0)
+	for rows.Next() {
+		var u AuthUser
+		if err := rows.Scan(&u.ID, &u.Username, &u.Role, &u.Disabled, &u.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// CreateApprovalUser inserts a new optional RBAC account.
+func (d *DB) CreateApprovalUser(username, passwordHash, role string) (*AuthUser, error) {
+	if d == nil {
+		return nil, fmt.Errorf("database unavailable")
+	}
+	uName := strings.TrimSpace(username)
+	if uName == "" || strings.EqualFold(uName, "ARTEX") {
+		return nil, fmt.Errorf("invalid or reserved username")
+	}
+	normRole, ok := ValidAuthRole(role)
+	if !ok {
+		return nil, fmt.Errorf("invalid role %q", role)
+	}
+	var u AuthUser
+	err := d.QueryRow(
+		`INSERT INTO approval_users(username, password_hash, role, disabled) VALUES ($1, $2, $3, false)
+		 RETURNING id, username, role, disabled, created_at`,
+		uName, passwordHash, normRole,
+	).Scan(&u.ID, &u.Username, &u.Role, &u.Disabled, &u.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
+// UpdateApprovalUser updates role and/or disabled status for an RBAC account.
+func (d *DB) UpdateApprovalUser(id int64, role *string, disabled *bool) (*AuthUser, error) {
+	if d == nil || id <= 0 {
+		return nil, fmt.Errorf("invalid user id")
+	}
+	if role != nil {
+		normRole, ok := ValidAuthRole(*role)
+		if !ok {
+			return nil, fmt.Errorf("invalid role %q", *role)
+		}
+		if _, err := d.Exec(`UPDATE approval_users SET role = $1 WHERE id = $2`, normRole, id); err != nil {
+			return nil, err
+		}
+	}
+	if disabled != nil {
+		if _, err := d.Exec(`UPDATE approval_users SET disabled = $1 WHERE id = $2`, *disabled, id); err != nil {
+			return nil, err
+		}
+	}
+	var u AuthUser
+	err := d.QueryRow(`SELECT id, username, role, disabled, created_at FROM approval_users WHERE id = $1`, id).
+		Scan(&u.ID, &u.Username, &u.Role, &u.Disabled, &u.CreatedAt)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
+// ListRoEAudit returns recent immutable RoE audit entries (optionally filtered by taskID).
+func (d *DB) ListRoEAudit(taskID int64, limit int) ([]RoEAuditEntry, error) {
+	if d == nil {
+		return []RoEAuditEntry{}, nil
+	}
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	var rows *sql.Rows
+	var err error
+	if taskID > 0 {
+		rows, err = d.Query(`SELECT id, task_id, actor, action, auth_ref, profile, note, created_at FROM roe_audit_log WHERE task_id = $1 ORDER BY id DESC LIMIT $2`, taskID, limit)
+	} else {
+		rows, err = d.Query(`SELECT id, task_id, actor, action, auth_ref, profile, note, created_at FROM roe_audit_log ORDER BY id DESC LIMIT $1`, limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]RoEAuditEntry, 0)
+	for rows.Next() {
+		var e RoEAuditEntry
+		if err := rows.Scan(&e.ID, &e.TaskID, &e.Actor, &e.Action, &e.AuthRef, &e.Profile, &e.Note, &e.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
 }
 
 // ExpireTaskRoE immediately sets a task's RoE expiry to the past so overrides stop.

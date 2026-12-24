@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -81,6 +83,12 @@ func (s *Server) generateTaskReportSnapshot(ctx context.Context, t *Task, kind, 
 		dtos = append(dtos, findingFromDB(f, nil))
 	}
 	findingsJSONBytes, _ := json.Marshal(dtos)
+	h := sha256.New()
+	for _, part := range []string{md, htmlBody, string(sarifBytes), string(findingsJSONBytes), string(csvBytes)} {
+		h.Write([]byte(part))
+		h.Write([]byte{0})
+	}
+	bundleHash := hex.EncodeToString(h.Sum(nil))
 
 	return s.m.pg.SaveTaskReport(db.TaskReport{
 		TaskReportSummary: db.TaskReportSummary{
@@ -97,6 +105,7 @@ func (s *Server) generateTaskReportSnapshot(ctx context.Context, t *Task, kind, 
 		SARIFBody:    string(sarifBytes),
 		FindingsJSON: string(findingsJSONBytes),
 		CSVBody:      string(csvBytes),
+		BundleSHA256: bundleHash,
 	})
 }
 
@@ -192,6 +201,9 @@ func (s *Server) taskReportDownload(w http.ResponseWriter, r *http.Request) {
 	setDL := func(ct, name string) {
 		w.Header().Set("Content-Type", ct)
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))
+		if rep.BundleSHA256 != "" {
+			w.Header().Set("X-Artex-Snapshot-SHA256", rep.BundleSHA256)
+		}
 	}
 
 	switch format {

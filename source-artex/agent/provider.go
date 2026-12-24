@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -136,6 +137,47 @@ func compactionConfig(windowTokens int) *compaction.Config {
 	return &compaction.Config{ContextWindow: windowTokens}
 }
 
+// IsLocalEndpoint reports whether raw points to a loopback, private RFC1918,
+// or known internal container hostname so keyless local LLM auth (Ollama,
+// llama.cpp, vLLM) never relaxes credential checks for public cloud APIs.
+func IsLocalEndpoint(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return false
+	}
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "" {
+		return false
+	}
+	switch host {
+	case "localhost", "ollama", "vllm", "llama", "llama-cpp", "llamacpp", "host.docker.internal":
+		return true
+	}
+	if strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback() || ip.IsPrivate()
+	}
+	return false
+}
+
+// EffectiveAPIKey returns APIKey when set, or a harmless sentinel token when
+// targeting a local OpenAI-compatible server (Ollama/llama.cpp/vLLM) without auth.
+func (c Config) EffectiveAPIKey() string {
+	if strings.TrimSpace(c.APIKey) != "" {
+		return c.APIKey
+	}
+	if c.Format != llm.FormatAnthropic && IsLocalEndpoint(c.BaseURL) {
+		return "local-no-key"
+	}
+	return ""
+}
+
 // FromEnv resolves the LLM provider config:
 //
 //	ARTEX_LLM_PROVIDER = anthropic|openai (default: inferred from keys)
@@ -145,6 +187,7 @@ func compactionConfig(windowTokens int) *compaction.Config {
 //	ANTHROPIC_API_KEY / OPENAI_API_KEY         = credentials
 func FromEnv() (Config, bool) {
 	prov := os.Getenv("ARTEX_LLM_PROVIDER")
+	baseURL := strings.TrimSpace(os.Getenv("ARTEX_LLM_BASE_URL"))
 	anthKey := os.Getenv("ANTHROPIC_API_KEY")
 	oaiKey := os.Getenv("OPENAI_API_KEY")
 
@@ -152,7 +195,7 @@ func FromEnv() (Config, bool) {
 		switch {
 		case anthKey != "":
 			prov = "anthropic"
-		case oaiKey != "":
+		case oaiKey != "" || IsLocalEndpoint(baseURL):
 			prov = "openai"
 		default:
 			return Config{}, false
@@ -160,7 +203,7 @@ func FromEnv() (Config, bool) {
 	}
 
 	c := Config{
-		BaseURL: os.Getenv("ARTEX_LLM_BASE_URL"),
+		BaseURL: baseURL,
 		Model:   os.Getenv("ARTEX_LLM_MODEL"),
 		Proxy:   strings.TrimSpace(os.Getenv("ARTEX_LLM_PROXY")),
 		// 默认流式;ARTEX_LLM_STREAM=false/0/off 显式关闭走非流式。
@@ -186,7 +229,7 @@ func FromEnv() (Config, bool) {
 			c.Model = "claude-opus-4-8"
 		}
 	}
-	if c.APIKey == "" {
+	if c.EffectiveAPIKey() == "" {
 		return Config{}, false
 	}
 	return c, true
@@ -262,7 +305,7 @@ func (c Config) NewProvider() (llm.Provider, error) {
 	lc := llm.Config{
 		Format:     c.Format,
 		BaseURL:    c.BaseURL,
-		APIKey:     c.APIKey,
+		APIKey:     c.EffectiveAPIKey(),
 		Model:      c.Model,
 		HTTPClient: client,
 	}

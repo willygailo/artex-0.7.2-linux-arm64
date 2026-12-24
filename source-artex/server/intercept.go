@@ -375,6 +375,9 @@ func (s *Server) interceptDecide(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	if req.Decision == "denied" {
+		recordGuardBlock()
+	}
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 

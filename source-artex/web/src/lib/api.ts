@@ -186,15 +186,56 @@ function mockReport(_task?: string): string {
 > (demo) This report is generated from mock data for UI demonstration only.`;
 }
 
-export function sseUrl(path: string): string {
-  const base =
+export function sseBase(): string {
+  return (
     process.env.NEXT_PUBLIC_SSE_BASE ??
     (process.env.NODE_ENV !== "production" && typeof window !== "undefined"
       ? `${window.location.protocol}//${window.location.hostname}:8787`
-      : "");
-  const token = getToken();
+      : "")
+  );
+}
+
+export function sseUrl(path: string, ticket?: string): string {
+  const base = sseBase();
   const sep = path.includes("?") ? "&" : "?";
+  if (ticket) {
+    return `${base}${path}${sep}ticket=${encodeURIComponent(ticket)}`;
+  }
+  const token = getToken();
   return token ? `${base}${path}${sep}token=${encodeURIComponent(token)}` : `${base}${path}`;
+}
+
+// openAuthedEventSource exchanges the session JWT for a single-use 60s SSE ticket
+// via POST /api/auth/sse-ticket so 24h JWTs stay out of EventSource URLs.
+export function openAuthedEventSource(
+  path: string,
+  onReady: (es: EventSource) => void,
+  onError?: () => void,
+): () => void {
+  let closed = false;
+  let es: EventSource | null = null;
+  const start = async () => {
+    try {
+      const res = await http<{ ticket: string; expires_in: number }>("/auth/sse-ticket", { method: "POST" });
+      if (closed) return;
+      es = new EventSource(sseUrl(path, res.ticket));
+      onReady(es);
+    } catch {
+      if (closed) return;
+      // Fallback only if legacy query-token mode is still enabled server-side.
+      try {
+        es = new EventSource(sseUrl(path));
+        onReady(es);
+      } catch {
+        onError?.();
+      }
+    }
+  };
+  void start();
+  return () => {
+    closed = true;
+    es?.close();
+  };
 }
 
 const get = <T>(p: string) => http<T>(p);
@@ -1023,6 +1064,53 @@ export const api = {
       streaming,
       session_header_key,
     }),
+  llmDoctor: (payload: {
+    provider: string;
+    model: string;
+    base_url: string;
+    api_key: string;
+    proxy?: string;
+    context_window_k?: number;
+    thinking_type?: string;
+    reasoning_effort?: string;
+    profile_id?: number;
+    streaming?: boolean;
+    session_header_key?: string;
+  }) =>
+    post<{
+      ok: boolean;
+      reachable: boolean;
+      local_endpoint: boolean;
+      model: string;
+      provider: string;
+      latency_ms: number;
+      tool_call_ok: boolean;
+      json_valid: boolean;
+      recommended_role: string;
+      reply?: string;
+      error?: string;
+      warnings?: string[];
+    }>("/llm/doctor", payload),
+  usersList: () =>
+    get<{
+      users: Array<{ id: number; username: string; role: "admin" | "operator" | "approver" | "viewer"; disabled: boolean; created_at: string }>;
+      strict_rbac: boolean;
+    }>("/users"),
+  usersCreate: (username: string, password: string, role: "admin" | "operator" | "approver" | "viewer") =>
+    post<{ id: number; username: string; role: string; disabled: boolean; created_at: string }>("/users", {
+      username,
+      password,
+      role,
+    }),
+  usersPatch: (id: number, patchBody: { role?: string; disabled?: boolean }) =>
+    patch<{ id: number; username: string; role: string; disabled: boolean; created_at: string }>(`/users/${id}`, patchBody),
+  roeAuditList: (taskId?: number, limit = 100) => {
+    const sp = new URLSearchParams({ limit: String(limit) });
+    if (taskId && taskId > 0) sp.set("task_id", String(taskId));
+    return get<{
+      entries: Array<{ id: number; task_id: number; actor: string; action: string; auth_ref?: string; profile?: string; note?: string; created_at: string }>;
+    }>(`/roe/audit?${sp}`);
+  },
   llmProfiles: () => get<{ profiles: LLMProfile[] }>("/llm/profiles").then((r) => arr(r.profiles)),
   saveLLMProfile: (p: {
     id?: number; // omit/0 = create; set = update that profile

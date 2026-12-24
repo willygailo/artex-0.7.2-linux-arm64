@@ -1,0 +1,32 @@
+domain: Linux Host & SSH Hardening
+slug: linux-host-ssh
+version: "1.0"
+controls:
+  - id: LNX-01
+    title: Disable SSH password login and root login
+    severity: high
+    keywords: [ssh, sshd, permitrootlogin, passwordauthentication, openssh]
+    frameworks: [CIS-Linux, NIST-800-53:AC-17]
+    remediation: Enforce key-based SSH authentication, disable root login, and restrict SSH ingress to trusted management CIDRs.
+    snippet: "PermitRootLogin no\nPasswordAuthentication no\nPubkeyAuthentication yes"
+  - id: LNX-02
+    title: Enforce default-deny inbound host firewall
+    severity: high
+    keywords: [firewall, nftables, ufw, iptables, exposed port, 5432, 6379, 27017]
+    frameworks: [CIS-Linux, NIST-800-53:SC-7]
+    remediation: Allow only required HTTPS/SSH ports externally and isolate databases and metrics endpoints onto internal networks or loopback.
+    snippet: "ufw default deny incoming && ufw allow 443/tcp"
+  - id: LNX-03
+    title: Run services non-root with dropped capabilities and MAC profiles
+    severity: medium
+    keywords: [root, privileged, cap_drop, seccomp, apparmor, selinux, docker]
+    frameworks: [CIS-Docker, OWASP-Docker-Top-10]
+    remediation: Execute containers as unprivileged UIDs with read_only rootfs, cap_drop ALL, no-new-privileges, seccomp, and AppArmor/SELinux.
+    snippet: "user: \"10001:10001\"\nread_only: true\ncap_drop: [ALL]\nsecurity_opt: [\"no-new-privileges:true\"]"
+  - id: LNX-04
+    title: Enable unattended security patching and rotated audit logs
+    severity: medium
+    keywords: [auditd, journald, audit.jsonl, unpatched, eol, rotation]
+    frameworks: [CIS-Linux, NIST-800-53:AU-9]
+    remediation: Enable unattended security updates and durable size-rotated audit logs with restricted 0600 permissions.
+    snippet: "ARTEX_AUDIT_LOG_PATH=/app/data/audit.jsonl"

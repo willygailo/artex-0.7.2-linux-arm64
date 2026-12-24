@@ -1,0 +1,32 @@
+domain: Reverse Proxy & Edge Security
+slug: reverse-proxy-edge
+version: "1.0"
+controls:
+  - id: RPX-01
+    title: Enforce TLS 1.2/1.3 and permanent HTTP-to-HTTPS redirect
+    severity: high
+    keywords: [caddy, nginx, envoy, traefik, tls, http redirect, hsts]
+    frameworks: [OWASP-WSTG:CRYP-01, CIS-Nginx]
+    remediation: Terminate TLS with TLS 1.2/1.3 only, redirect cleartext HTTP permanently to HTTPS, and emit Strict-Transport-Security.
+    snippet: "Strict-Transport-Security \"max-age=31536000; includeSubDomains\""
+  - id: RPX-02
+    title: Block /metrics and internal debug endpoints at the edge
+    severity: high
+    keywords: [metrics, prometheus, debug, pprof, actuator, server-status]
+    frameworks: [OWASP-API:API8, CIS-Nginx]
+    remediation: Reject external requests to /metrics and internal diagnostic routes with 403; scrape only on loopback or private bridge with token auth.
+    snippet: "@metrics path /metrics\nrespond @metrics \"Forbidden\" 403"
+  - id: RPX-03
+    title: Configure security headers and strip proxy version banners
+    severity: medium
+    keywords: [x-content-type-options, x-frame-options, server header, referrer-policy, permissions-policy]
+    frameworks: [OWASP-WSTG:CONF-07]
+    remediation: Emit nosniff, DENY/SAMEORIGIN framing protection, Referrer-Policy, Permissions-Policy, and remove Server/X-Powered-By banners.
+    snippet: "X-Content-Type-Options \"nosniff\"\nX-Frame-Options \"DENY\"\n-Server"
+  - id: RPX-04
+    title: Disable buffering for SSE routes and apply auth rate limits
+    severity: low
+    keywords: [sse, eventsource, buffering, rate limit, login, 429]
+    frameworks: [OWASP-API:API4]
+    remediation: Set flush_interval -1 (Caddy) or proxy_buffering off (Nginx) for EventSource streams and rate-limit /api/auth/* routes at the edge.
+    snippet: "flush_interval -1"

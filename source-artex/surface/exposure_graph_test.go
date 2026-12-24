@@ -28,3 +28,20 @@ func TestBuildAssetGroupsByDomainCompanyAndSubnet(t *testing.T) {
 		t.Fatalf("expected non-zero risk score on top group, got %+v", groups[0])
 	}
 }
+
+func TestBuildExposureGraphIsolatesGroups(t *testing.T) {
+	p443, p5432 := 443, 5432
+	assets := []*db.Asset{
+		{ID: 10, Type: "subdomain", RootDomain: "alpha.example", IP: "203.0.113.10", Port: &p443},
+		{ID: 11, Type: "service", RootDomain: "alpha.example", IP: "203.0.113.20", Port: &p5432, ServiceName: "postgresql"},
+		{ID: 20, Type: "service", RootDomain: "beta.example", IP: "198.51.100.30", Port: &p5432, ServiceName: "mysql"},
+	}
+	links, _ := BuildExposureGraph(1, assets, nil)
+	for _, l := range links {
+		if l.SrcAssetID != nil && l.DstAssetID != nil {
+			if (*l.SrcAssetID == 10 && *l.DstAssetID == 20) || (*l.SrcAssetID == 20 && *l.DstAssetID == 10) {
+				t.Fatalf("unexpected cross-group link between alpha.example and beta.example: %+v", l)
+			}
+		}
+	}
+}

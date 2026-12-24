@@ -200,7 +200,7 @@ security overlays (matching [`docker-compose.yml`](docker-compose.yml)).
   ./skills                        --------> artex                   /app/skills                ro
     (44 host dirs; edr-bypass-re excluded from image builds via .dockerignore)
   ./policies                      --------> artex                   /app/policies              ro
-    (13 hardening YAML policy packs)
+    (15 hardening YAML policy packs incl. linux-host-ssh, reverse-proxy-edge)
   ./wordlists                     --------> artex                   /opt/wordlists             ro
     (5,123 curated entries + 53 CPE mappings)
   ./Memory-Research-Autumn/       --------> artex                   /opt/knowledge/
@@ -281,6 +281,19 @@ docker compose -f docker-compose.yml -f docker-compose.lab.yml --profile lab up 
 
 # With AppArmor overlay (after scripts/load-apparmor.sh)
 docker compose -f docker-compose.yml -f docker-compose.apparmor.yml --profile browser up -d
+
+# Optional Local AI LLM (Ollama, 15 GiB RAM cap, OLLAMA_NUM_PARALLEL=1, zero egress)
+docker compose -f docker-compose.yml -f docker-compose.local-llm.yml --profile local-llm up -d
+# Optional GPU: add -f docker-compose.local-llm.nvidia.yml OR -f docker-compose.local-llm.rocm.yml
+
+# Optional Caddy auto-TLS + unbuffered SSE reverse proxy (/metrics blocked externally)
+docker compose -f docker-compose.yml -f docker-compose.tls.yml --profile tls up -d
+
+# Optional Prometheus + Grafana observability stack (loopback only)
+ARTEX_METRICS_ENABLED=1 docker compose -f docker-compose.yml -f docker-compose.observability.yml --profile observability up -d
+
+# Linux boot service: deploy/systemd/artex.service
+# Offline CISA KEV import: ./scripts/cve-offline-sync.sh import <kev.json> kev
 
 # With gVisor sandbox overlay (requires runsc runtime)
 docker compose -f docker-compose.yml -f docker-compose.gvisor.yml --profile browser up -d

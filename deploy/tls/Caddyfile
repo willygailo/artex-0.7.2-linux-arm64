@@ -1,0 +1,36 @@
+{$ARTEX_PUBLIC_DOMAIN:localhost} {
+	encode gzip zstd
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+
+	# Never expose Prometheus metrics externally; scrape over internal artex-edge-net.
+	@metrics path /metrics
+	respond @metrics "Forbidden" 403
+
+	# Disable buffering on SSE streaming routes so frames arrive immediately.
+	@sse {
+		path /api/logs/stream
+		path /api/update/stream
+		path /api/exploration/activity/stream
+		path /api/side-questions/*/events
+	}
+	handle @sse {
+		reverse_proxy artex:8787 {
+			flush_interval -1
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	handle {
+		reverse_proxy artex:8787 {
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+}

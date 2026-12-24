@@ -189,70 +189,92 @@ func BuildExposureGraph(taskID int64, assets []*db.Asset, findings []*db.DBFindi
 		links = append(links, l)
 	}
 
-	var dnsAsset, fwAsset, dbAsset, procAsset, fileAsset *db.Asset
+	// Build deterministic cross-layer links per asset group (root_domain, subnet,
+	// or company fallback) so unrelated hosts never cross-link in the topology map.
+	groupedAssets := map[string][]*db.Asset{}
 	for _, a := range assets {
-		ls := ClassifyAssetLayers(a)
-		for _, k := range ls {
-			switch k {
-			case LayerDNS:
-				if dnsAsset == nil {
-					dnsAsset = a
-				}
-			case LayerFirewall:
-				if fwAsset == nil {
-					fwAsset = a
-				}
-			case LayerDB:
-				if dbAsset == nil {
-					dbAsset = a
-				}
-			case LayerProcess:
-				if procAsset == nil {
-					procAsset = a
-				}
-			case LayerFiles:
-				if fileAsset == nil {
-					fileAsset = a
+		if a == nil {
+			continue
+		}
+		gKey := "other:unclassified"
+		if rd := strings.ToLower(strings.TrimSpace(a.RootDomain)); rd != "" {
+			gKey = "root_domain:" + rd
+		} else if sub := subnetKeyForIP(a.IP); sub != "" {
+			gKey = "subnet:" + sub
+		} else if a.CompanyID != nil && *a.CompanyID > 0 {
+			gKey = fmt.Sprintf("company:company-%d", *a.CompanyID)
+		}
+		groupedAssets[gKey] = append(groupedAssets[gKey], a)
+	}
+	groupKeys := make([]string, 0, len(groupedAssets))
+	for k := range groupedAssets {
+		groupKeys = append(groupKeys, k)
+	}
+	sort.Strings(groupKeys)
+	for _, gKey := range groupKeys {
+		var dnsAsset, fwAsset, dbAsset, procAsset, fileAsset *db.Asset
+		for _, a := range groupedAssets[gKey] {
+			for _, k := range ClassifyAssetLayers(a) {
+				switch k {
+				case LayerDNS:
+					if dnsAsset == nil {
+						dnsAsset = a
+					}
+				case LayerFirewall:
+					if fwAsset == nil {
+						fwAsset = a
+					}
+				case LayerDB:
+					if dbAsset == nil {
+						dbAsset = a
+					}
+				case LayerProcess:
+					if procAsset == nil {
+						procAsset = a
+					}
+				case LayerFiles:
+					if fileAsset == nil {
+						fileAsset = a
+					}
 				}
 			}
 		}
-	}
-
-	if dnsAsset != nil && fwAsset != nil {
-		addLink(ExposureLink{
-			SrcLayer: LayerDNS, DstLayer: LayerFirewall,
-			SrcAssetID: &dnsAsset.ID, DstAssetID: &fwAsset.ID,
-			Relation:   "resolves_to",
-			RiskNote:   "Observed DNS host resolves toward edge/TLS surface; verify no dangling CNAMEs or split-horizon leaks.",
-			ControlGap: "Enforce DNSSEC, CAA, and automated dangling-record monitoring.",
-		})
-	}
-	if fwAsset != nil && procAsset != nil {
-		addLink(ExposureLink{
-			SrcLayer: LayerFirewall, DstLayer: LayerProcess,
-			SrcAssetID: &fwAsset.ID, DstAssetID: &procAsset.ID,
-			Relation:   "fronted_by",
-			RiskNote:   "Edge/firewall layer sits in front of runtime/API services; origin bypass would expose processes directly.",
-			ControlGap: "Restrict origin ingress to WAF/CDN egress CIDRs or mutual TLS.",
-		})
-	}
-	if procAsset != nil && dbAsset != nil {
-		addLink(ExposureLink{
-			SrcLayer: LayerProcess, DstLayer: LayerDB,
-			SrcAssetID: &procAsset.ID, DstAssetID: &dbAsset.ID,
-			Relation:   "stores_in",
-			RiskNote:   "Application/service runtime likely connects to datastore boundary; segment strictly on private subnets.",
-			ControlGap: "Enforce least-privilege DB credentials, TLS in transit, and deny-by-default security groups.",
-		})
-	}
-	if fileAsset != nil && procAsset != nil {
-		addLink(ExposureLink{
-			SrcLayer: LayerFiles, DstLayer: LayerProcess,
-			SrcAssetID: &fileAsset.ID, DstAssetID: &procAsset.ID,
-			Relation:   "reads_config",
-			RiskNote:   "Storage/config/manifest assets may feed runtime processes; exposed files risk credential or topology leakage.",
-			ControlGap: "Enable public access blocks, secret scanning in CI, and read-only runtime mounts.",
-		})
+		if dnsAsset != nil && fwAsset != nil {
+			addLink(ExposureLink{
+				SrcLayer: LayerDNS, DstLayer: LayerFirewall,
+				SrcAssetID: &dnsAsset.ID, DstAssetID: &fwAsset.ID,
+				Relation:   "resolves_to",
+				RiskNote:   fmt.Sprintf("[%s] Observed DNS host resolves toward edge/TLS surface; verify no dangling CNAMEs or split-horizon leaks.", gKey),
+				ControlGap: "Enforce DNSSEC, CAA, and automated dangling-record monitoring.",
+			})
+		}
+		if fwAsset != nil && procAsset != nil {
+			addLink(ExposureLink{
+				SrcLayer: LayerFirewall, DstLayer: LayerProcess,
+				SrcAssetID: &fwAsset.ID, DstAssetID: &procAsset.ID,
+				Relation:   "fronted_by",
+				RiskNote:   fmt.Sprintf("[%s] Edge/firewall layer sits in front of runtime/API services; origin bypass would expose processes directly.", gKey),
+				ControlGap: "Restrict origin ingress to WAF/CDN egress CIDRs or mutual TLS.",
+			})
+		}
+		if procAsset != nil && dbAsset != nil {
+			addLink(ExposureLink{
+				SrcLayer: LayerProcess, DstLayer: LayerDB,
+				SrcAssetID: &procAsset.ID, DstAssetID: &dbAsset.ID,
+				Relation:   "stores_in",
+				RiskNote:   fmt.Sprintf("[%s] Application/service runtime likely connects to datastore boundary; segment strictly on private subnets.", gKey),
+				ControlGap: "Enforce least-privilege DB credentials, TLS in transit, and deny-by-default security groups.",
+			})
+		}
+		if fileAsset != nil && procAsset != nil {
+			addLink(ExposureLink{
+				SrcLayer: LayerFiles, DstLayer: LayerProcess,
+				SrcAssetID: &fileAsset.ID, DstAssetID: &procAsset.ID,
+				Relation:   "reads_config",
+				RiskNote:   fmt.Sprintf("[%s] Storage/config/manifest assets may feed runtime processes; exposed files risk credential or topology leakage.", gKey),
+				ControlGap: "Enable public access blocks, secret scanning in CI, and read-only runtime mounts.",
+			})
+		}
 	}
 
 	// Highlight theoretical risk paths derived strictly from verified/observed findings.

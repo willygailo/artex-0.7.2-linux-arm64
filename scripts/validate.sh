@@ -261,6 +261,12 @@ else
 fi
 
 echo
+bash -n scripts/cve-offline-sync.sh 2>/dev/null && pass "bash -n scripts/cve-offline-sync.sh" || fail "bash -n scripts/cve-offline-sync.sh"
+if python3 -c "import json,yaml; json.load(open('deploy/observability/grafana-dashboard.json')); yaml.safe_load(open('deploy/observability/prometheus.yml')); yaml.safe_load(open('deploy/observability/alerts.yml'))" 2>/dev/null; then
+  pass "Observability JSON/YAML configs valid"
+else
+  fail "Observability JSON/YAML configs invalid"
+fi
 echo "=== 6. Docker Compose validation ==="
 if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
   if [[ -f docker-compose.yml ]]; then
@@ -280,8 +286,23 @@ if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; 
       if [[ -f docker-compose.apparmor.yml ]]; then
         docker compose -f docker-compose.yml -f docker-compose.apparmor.yml --profile browser config --quiet
       fi
+      if [[ -f docker-compose.local-llm.yml ]]; then
+        docker compose -f docker-compose.yml -f docker-compose.local-llm.yml --profile local-llm config --quiet
+        if [[ -f docker-compose.local-llm.nvidia.yml ]]; then
+          docker compose -f docker-compose.yml -f docker-compose.local-llm.yml -f docker-compose.local-llm.nvidia.yml --profile local-llm config --quiet
+        fi
+        if [[ -f docker-compose.local-llm.rocm.yml ]]; then
+          docker compose -f docker-compose.yml -f docker-compose.local-llm.yml -f docker-compose.local-llm.rocm.yml --profile local-llm config --quiet
+        fi
+      fi
+      if [[ -f docker-compose.tls.yml ]]; then
+        docker compose -f docker-compose.yml -f docker-compose.tls.yml --profile tls config --quiet
+      fi
+      if [[ -f docker-compose.observability.yml ]]; then
+        docker compose -f docker-compose.yml -f docker-compose.observability.yml --profile observability config --quiet
+      fi
     ); then
-      pass "Unified root docker-compose.yml valid (all profiles)"
+      pass "Unified root docker-compose.yml valid (all profiles & overlays)"
     else
       fail "Unified root docker-compose.yml failed"
     fi

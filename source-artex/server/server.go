@@ -380,7 +380,7 @@ func (s *Server) loadLLMConfig() (agent.Config, bool) {
 	cfg.MaxTokens, cfg.MaxTokensField = p.MaxTokens, p.MaxTokensField
 	cfg.SessionHeaderKey = p.SessionHeaderKey
 	s.applyProfileRetry(&cfg, p)
-	if cfg.APIKey == "" {
+	if cfg.EffectiveAPIKey() == "" {
 		return cfg, false
 	}
 	s.cfgMu.Lock()
@@ -551,7 +551,7 @@ func (s *Server) loadProfileConfig(id int64) (agent.Config, bool) {
 	cfg.MaxTokens, cfg.MaxTokensField = p.MaxTokens, p.MaxTokensField
 	cfg.SessionHeaderKey = p.SessionHeaderKey
 	s.applyProfileRetry(&cfg, p)
-	if cfg.APIKey == "" {
+	if cfg.EffectiveAPIKey() == "" {
 		return cfg, false
 	}
 	return cfg, true
@@ -817,6 +817,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/llm", s.getLLM)
 	mux.HandleFunc("POST /api/llm", s.setLLM)
 	mux.HandleFunc("POST /api/llm/test", s.testLLM)
+	mux.HandleFunc("POST /api/llm/doctor", s.llmDoctorHandler)
+	mux.HandleFunc("GET /api/users", s.requireRole(s.usersList, "admin"))
+	mux.HandleFunc("POST /api/users", s.requireRole(s.usersCreate, "admin"))
+	mux.HandleFunc("PATCH /api/users/{id}", s.requireRole(s.usersPatch, "admin"))
+	mux.HandleFunc("GET /api/roe/audit", s.requireRole(s.roeAuditList, "admin", "approver"))
 
 	// asset system
 	mux.HandleFunc("GET /api/assets", s.listAssets)
@@ -1435,8 +1440,8 @@ func (s *Server) setLLM(w http.ResponseWriter, r *http.Request) {
 		cfg.APIKey = s.llmCfg.APIKey // keep existing key if not re-entered
 		s.cfgMu.Unlock()
 	}
-	if cfg.APIKey == "" {
-		writeErr(w, 400, "api_key required")
+	if cfg.EffectiveAPIKey() == "" {
+		writeErr(w, 400, "api_key required for non-local endpoints")
 		return
 	}
 	// Validate provider construction before persisting it as the active profile.
@@ -1506,12 +1511,12 @@ func (s *Server) testLLM(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if cfg.APIKey == "" {
+	if cfg.APIKey == "" && !agent.IsLocalEndpoint(cfg.BaseURL) {
 		s.cfgMu.Lock()
 		cfg.APIKey = s.llmCfg.APIKey
 		s.cfgMu.Unlock()
 	}
-	if cfg.APIKey == "" {
+	if cfg.EffectiveAPIKey() == "" {
 		writeJSON(w, 200, map[string]any{"ok": false, "error": "API key not provided"})
 		return
 	}

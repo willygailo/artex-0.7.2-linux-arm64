@@ -3,7 +3,7 @@
 import * as React from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { sseUrl } from "@/lib/api";
+import { openAuthedEventSource } from "@/lib/api";
 import { MOCK } from "@/lib/mock/enabled";
 import type { LogLine } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -64,17 +64,18 @@ export default function LogsPage() {
       setLines(MOCK_LOGS);
       return;
     }
-    const es = new EventSource(sseUrl("/api/logs/stream?since=0"));
-    es.onmessage = (e) => {
-      if (pausedRef.current) return;
-      try {
-        const l = JSON.parse(e.data) as LogLine;
-        setLines((prev) => (prev.some((x) => x.seq === l.seq) ? prev : [...prev, l].slice(-3000)));
-      } catch {
-        /* ignore malformed frame */
-      }
-    };
-    return () => es.close();
+    const closeSSE = openAuthedEventSource("/api/logs/stream?since=0", (es) => {
+      es.onmessage = (e) => {
+        if (pausedRef.current) return;
+        try {
+          const l = JSON.parse(e.data) as LogLine;
+          setLines((prev) => (prev.some((x) => x.seq === l.seq) ? prev : [...prev, l].slice(-3000)));
+        } catch {
+          /* ignore malformed frame */
+        }
+      };
+    });
+    return closeSSE;
   }, []);
 
   // Mark "has more" once we have any db_id in view.

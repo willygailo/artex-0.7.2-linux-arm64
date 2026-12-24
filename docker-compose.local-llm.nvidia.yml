@@ -1,0 +1,11 @@
+# NVIDIA CUDA GPU passthrough overlay for docker-compose.local-llm.yml.
+# Requires nvidia-container-toolkit on the Linux host.
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: ${OLLAMA_GPU_COUNT:-all}
+              capabilities: [gpu]

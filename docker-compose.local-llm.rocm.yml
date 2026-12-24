@@ -1,0 +1,10 @@
+# AMD ROCm GPU passthrough overlay for docker-compose.local-llm.yml.
+# Pin an ROCm-enabled image tag via OLLAMA_IMAGE=ollama/ollama:0.6.8-rocm in .env.
+services:
+  ollama:
+    devices:
+      - /dev/kfd:/dev/kfd
+      - /dev/dri:/dev/dri
+    group_add:
+      - video
+      - render

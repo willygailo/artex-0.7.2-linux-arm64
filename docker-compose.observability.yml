@@ -1,0 +1,73 @@
+# Optional Observability Stack (Prometheus + Grafana) consuming GET /metrics.
+# All ports bind strictly to 127.0.0.1.
+#
+# Start with:
+#   ARTEX_METRICS_ENABLED=1 docker compose -f docker-compose.yml -f docker-compose.observability.yml --profile observability up -d
+
+services:
+  prometheus:
+    profiles: ["observability"]
+    # Pin an @sha256 digest in .env (PROMETHEUS_IMAGE) for production deployments.
+    image: ${PROMETHEUS_IMAGE:-prom/prometheus:v3.2.1}
+    container_name: artex-prometheus
+    restart: unless-stopped
+    user: "65534:65534"
+    read_only: true
+    mem_limit: 512m
+    pids_limit: 128
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    ports:
+      - "${ARTEX_BIND_ADDR:-127.0.0.1}:9090:9090"
+    volumes:
+      - ./deploy/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/observability/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - artex_prom_data:/prometheus
+    networks:
+      - artex-edge-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  grafana:
+    profiles: ["observability"]
+    # Pin an @sha256 digest in .env (GRAFANA_IMAGE) for production deployments.
+    image: ${GRAFANA_IMAGE:-grafana/grafana:11.5.2}
+    container_name: artex-grafana
+    restart: unless-stopped
+    user: "472:472"
+    mem_limit: 512m
+    pids_limit: 128
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-CHANGE_ME_GRAFANA_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    ports:
+      - "${ARTEX_BIND_ADDR:-127.0.0.1}:3001:3000"
+    volumes:
+      - artex_grafana_data:/var/lib/grafana
+      - ./deploy/observability/grafana-dashboard.json:/var/lib/grafana/dashboards/artex.json:ro
+    networks:
+      - artex-edge-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  artex_prom_data:
+  artex_grafana_data:

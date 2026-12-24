@@ -1,0 +1,25 @@
+[Unit]
+Description=ARTEX Unified Authorized Security Assessment Platform
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/artex
+EnvironmentFile=-/etc/artex/systemd.env
+TimeoutStartSec=120
+TimeoutStopSec=60
+Restart=on-failure
+RestartSec=10
+LimitNOFILE=65536
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=read-only
+PrivateTmp=true
+ExecStartPre=-/bin/bash /opt/artex/scripts/load-apparmor.sh
+ExecStart=/usr/bin/docker compose --profile browser --profile scopesentry up --remove-orphans
+ExecStop=/usr/bin/docker compose --profile browser --profile scopesentry down
+
+[Install]
+WantedBy=multi-user.target

@@ -33,16 +33,19 @@ non-root `UID 10001` with persistent `./data/keys/jwt.key` and zero `ghcr.io/baa
 - **Two graphs, one audit trail.** The shared asset graph tracks *what exists*; the per-task
   exploration graph tracks *what was tried, what it produced, and why*.
 - **Findings with receipts.** A recording MITM proxy (`:8788`), proof quality grading
-  (`strong`/`moderate`/`weak`), deterministic SHA-256 proof hashes, immutable report snapshots,
-  SARIF `partialFingerprints`, and a 13-domain hardening scorecard tie every report back to
-  concrete evidence.
+  (`strong`/`moderate`/`weak`), deterministic SHA-256 proof hashes, immutable report snapshots
+  (with `bundle_sha256` integrity headers), SARIF `partialFingerprints`, and a 15-domain
+  hardening scorecard tie every report back to concrete evidence.
 - **Autonomy with brakes.** Smart Target Drop preflight, human-in-the-loop approvals, scope
   and task-scoped RoE gates (with optional `ARTEX_STRICT_RBAC=1` approver≠actor separation),
-  persistent JWT revocation, rotating JSONL audit logging, turn budgets, noise pacing,
-  prompt-injection framing (`ARTEX_UNTRUSTED_BOUNDARY=1`), and automatic secret redaction
-  (`ARTEX_REDACT_SECRETS=1`).
-- **Self-hosted and model-agnostic.** Bring your own Anthropic, OpenAI, OpenAI-compatible gateway,
-  or local Ollama endpoint.
+  persistent JWT revocation, single-use 60s SSE tickets, RBAC & RoE audit UI (`/system/users`),
+  rotating JSONL audit logging, turn budgets, noise pacing, prompt-injection framing
+  (`ARTEX_UNTRUSTED_BOUNDARY=1`), and automatic secret redaction (`ARTEX_REDACT_SECRETS=1`).
+- **Self-hosted, Local-AI & model-agnostic.** Bring your own Anthropic, OpenAI, OpenAI-compatible
+  gateway, or **keyless local Ollama / `llama.cpp` / vLLM** endpoint (`--profile local-llm`,
+  CPU/NVIDIA/ROCm, `15 GiB` default cap, `OLLAMA_NUM_PARALLEL=1`, **LLM Doctor** tool-call probe),
+  plus optional Caddy auto-TLS (`--profile tls`), Prometheus + Grafana (`--profile observability`),
+  and `systemd` service unit.
 
 ---
 
@@ -72,6 +75,9 @@ Use the dedicated single-purpose guides at the repo root:
 | **ScopeSentry Scan Worker** | `scan` *(optional)* | `autumn27/scopesentry-scan` *(pin via `.env`)* | internal (`scopesentry-data-net`, `internal: true`) |
 | **Isolated Lab Target** | `lab` *(optional)* | `nginx:1.27-alpine` | `http://artex-lab-target/` *(internal only, zero egress)* |
 | **Allowlist Egress Proxy** | `egress` *(optional)* | `ubuntu/squid:6.10-24.10_beta` | `http://egress-proxy:3128` *(internal, `deploy/egress/allowlist.conf`)* |
+| **Local AI LLM (Ollama)** | `local-llm` *(optional)* | `ollama/ollama:0.6.8` *(pin via `.env`)* | `http://ollama:11434/v1` *(internal `artex-llm-net`, zero egress, `15 GiB` cap)* |
+| **Caddy Auto-TLS Proxy** | `tls` *(optional)* | `caddy:2.9.1-alpine` *(pin via `.env`)* | `:80` / `:443` → `artex:8787` *(unbuffered SSE, `/metrics` blocked)* |
+| **Prometheus + Grafana** | `observability` *(optional)* | `prom/prometheus:v3.2.1` + `grafana/grafana:11.5.2` | `127.0.0.1:9090` / `127.0.0.1:3001` *(scrapes `artex:8787/metrics`)* |
 
 All host ports bind to `127.0.0.1` by default (`ARTEX_BIND_ADDR`).
 
@@ -114,12 +120,13 @@ All host ports bind to `127.0.0.1` by default (`ARTEX_BIND_ADDR`).
 `waf-cdn-hygiene`, `web-app-testing`, `web-content-discovery`, `websocket-grpc-audit`,
 `web-tls-headers`. *(Quarantined: `skills/edr-bypass-re` remains excluded via `.dockerignore` and is not mounted or used.)*
 
-### 13 hardening policy packs ([`policies/hardening/`](policies/hardening/))
+### 15 hardening policy packs ([`policies/hardening/`](policies/hardening/))
 
 `ai-llm-mcp.yaml`, `api-graphql-realtime.yaml`, `auth-session-sso.yaml`, `cloud-edge-waf.yaml`,
 `cve-kev-hygiene.yaml`, `database-cache-hardening.yaml`, `dns-email.yaml`,
-`endpoint-network-firmware.yaml`, `http-cors-csp.yaml`, `logging-observability-backup.yaml`,
-`secrets-hygiene.yaml`, `supply-chain-iac-k8s.yaml`, `tls-transport.yaml`.
+`endpoint-network-firmware.yaml`, `http-cors-csp.yaml`, `linux-host-ssh.yaml`,
+`logging-observability-backup.yaml`, `reverse-proxy-edge.yaml`, `secrets-hygiene.yaml`,
+`supply-chain-iac-k8s.yaml`, `tls-transport.yaml`.
 
 ---
 
@@ -158,7 +165,13 @@ All host ports bind to `127.0.0.1` by default (`ARTEX_BIND_ADDR`).
   `checkov-json`, `gitleaks-json`, `semgrep-json`, `sarif`.
 - **Auth, RBAC & Task-scoped Authorization / RoE** (`source-artex/server/auth.go`, `source-artex/db/auth_store.go`, `source-artex/server/roe_api.go`):
   - Persistent PostgreSQL JWT revocation (`revoked_jwts`), global `token_version` invalidation on admin password change, optional `approval_users` multi-operator RBAC (`admin`/`operator`/`approver`/`viewer`), `requireRole` enforcement on RoE & intercept decision routes, and single-use 60s `POST /api/auth/sse-ticket` tokens for EventSource streams.
-  - `GET /api/tasks/{id}/roe`, `PUT /api/tasks/{id}/roe`, and `POST /api/tasks/{id}/roe/revoke`: manages client/auth-ref/profile, explicit allowlist entries, and immutable `roe_audit_log` entries (optional `ARTEX_STRICT_RBAC=1` enforces approver≠actor).
+  - `GET /api/tasks/{id}/roe`, `PUT /api/tasks/{id}/roe`, `POST /api/tasks/{id}/roe/revoke`, and `GET /api/roe/audit`: manages client/auth-ref/profile, explicit allowlist entries, and immutable `roe_audit_log` entries (optional `ARTEX_STRICT_RBAC=1` enforces approver≠actor).
+  - RBAC Users & Audit UI (`/system/users`, `GET/POST /api/users`, `PATCH /api/users/{id}`): manage secondary `admin`/`approver`/`operator`/`viewer` accounts without raw SQL.
+  - All 5 frontend `EventSource` callers exchange JWTs for single-use 60s `POST /api/auth/sse-ticket` tokens (`ARTEX_DISABLE_LEGACY_SSE_TOKEN=1` disables legacy `?token=` fallback).
+- **Local AI LLM & Air-Gapped CVE Operations** (`source-artex/agent/llm_doctor.go`, `scripts/cve-offline-sync.sh`):
+  - Keyless local OpenAI-compatible support (`IsLocalEndpoint` / `EffectiveAPIKey`) for Ollama, `llama.cpp`, and vLLM — cloud endpoints still require API keys.
+  - **LLM Doctor** (`POST /api/llm/doctor` + **System → LLM** button) verifies reachability, latency, and real structured JSON tool-call compliance before assigning roles.
+  - Offline CISA KEV / snapshot verification & import via `scripts/cve-offline-sync.sh` (`ARTEX_CVE_INTEL_ONLINE=0`).
 - **Proof quality, hardening scorecard, metrics & immutable report snapshots** (`source-artex/db/proof_quality.go`,
   `source-artex/report/hardening.go`, `source-artex/server/task_reports_api.go`,
   `source-artex/server/finding_traffic_export.go`, `source-artex/server/metrics.go`):
@@ -326,10 +339,12 @@ All root helper scripts live in `scripts/` (root `update.sh`, `start.sh`, `insta
 | Command | What it does |
 | :--- | :--- |
 | [`./scripts/ops.sh`](scripts/ops.sh) `doctor` | Checks `.env`/`data/keys` perms, skills count, Compose configs (incl. `lab`), containers, `artex` UID/`jwt.key`, MCP rows, UI HTTP codes (`:8787`, `:8082`), and runs `validate.sh` |
-| [`./scripts/ops.sh`](scripts/ops.sh) `backup` | Saves verified backups of `artex-postgres`, `./data/keys/`, `./data/artex/` (`--no-artex-data` skips), and running `scopesentry-mongodb` into `./backups/` (`--keep N` rotates) |
+| [`./scripts/ops.sh`](scripts/ops.sh) `backup` | Saves verified backups (+ optional `--encrypt` via `age`/`gpg` and `SHA256SUMS`) of `artex-postgres`, `./data/keys/`, `./data/artex/` (`--no-artex-data` skips), and running `scopesentry-mongodb` into `./backups/` (`--keep N` rotates) |
+| [`./scripts/ops.sh`](scripts/ops.sh) `verify-backup <dir>` | Verifies `SHA256SUMS` and runs an ephemeral `--network none` Postgres restore test to prove dumps are recoverable |
+| [`./scripts/cve-offline-sync.sh`](scripts/cve-offline-sync.sh) | Fetches, SHA-256-verifies, and imports offline CISA KEV/CVE JSON snapshots for air-gapped deployments (`ARTEX_CVE_INTEL_ONLINE=0`) |
 | [`./scripts/swarm-smoke.sh`](scripts/swarm-smoke.sh) | Verifies all active stack containers are healthy, `artex` `uid=10001` + `jwt.key`, `/readyz` + UIs (`:8787`, `:8082`), internal MCPs, `≥ 42` skills, `≥ 10` hardening policy packs, all 17 seeded Swarm agents, `artex-toolcheck`, and optional `artex-lab-target` |
 | [`./scripts/stage-tools.sh`](scripts/stage-tools.sh) | Compiles `source-artex/` and stages Linux binaries, `nuclei-templates`, and `sqlmap` into `.docker-staging/` (`--with-frontend`, `--binary-only`) |
-| [`./scripts/validate.sh`](scripts/validate.sh) | Validates shell syntax, all 44 `SKILL.md` frontmatters, all 13 `policies/hardening/*.yaml` packs, 33 SHA-256 pins, wordlist hygiene & 53 CVE/CPE mappings, root doc links, git hygiene, all Compose files (incl. `lab`, `gvisor`, `apparmor`, `egress`), `go vet ./...`, and optional `hadolint`/`trivy config` |
+| [`./scripts/validate.sh`](scripts/validate.sh) | Validates shell syntax (incl. `cve-offline-sync.sh`), all 44 `SKILL.md` frontmatters, all 15 `policies/hardening/*.yaml` packs, 33 SHA-256 pins, observability configs, wordlist hygiene & 53 CVE/CPE mappings, root doc links, git hygiene, all Compose overlays (`local-llm`, `tls`, `observability`, `egress`, `apparmor`, `gvisor`, `lab`), `go vet ./...`, and optional `hadolint`/`trivy config` |
 
 ### Rebuild after code changes
 
@@ -358,6 +373,18 @@ docker compose -f docker-compose.yml -f docker-compose.apparmor.yml up -d
 
 # Optional Squid allowlist egress proxy (set ARTEX_LLM_PROXY=http://egress-proxy:3128)
 docker compose --profile egress up -d egress-proxy
+
+# Optional Local AI LLM (Ollama CPU default 15 GiB, OLLAMA_NUM_PARALLEL=1)
+docker compose -f docker-compose.yml -f docker-compose.local-llm.yml --profile local-llm up -d
+# Add -f docker-compose.local-llm.nvidia.yml (CUDA) or -f docker-compose.local-llm.rocm.yml (AMD ROCm)
+
+# Optional Caddy auto-TLS reverse proxy (unbuffered SSE, /metrics blocked externally)
+docker compose -f docker-compose.yml -f docker-compose.tls.yml --profile tls up -d
+
+# Optional Prometheus + Grafana observability stack (loopback only)
+ARTEX_METRICS_ENABLED=1 docker compose -f docker-compose.yml -f docker-compose.observability.yml --profile observability up -d
+
+# Linux boot service unit: deploy/systemd/artex.service
 ```
 
 ### Legacy prebuilt GHCR stack (archived reference)

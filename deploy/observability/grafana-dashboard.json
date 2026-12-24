@@ -1,0 +1,60 @@
+{
+  "title": "ARTEX Security & Operations Overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Uptime (seconds)",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "targets": [{ "expr": "artex_uptime_seconds", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "title": "Active Tasks",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "targets": [{ "expr": "artex_tasks_active", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "title": "Total Findings",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "targets": [{ "expr": "artex_findings_total", "refId": "A" }]
+    },
+    {
+      "id": 4,
+      "title": "RoE Expiring <24h",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "targets": [{ "expr": "artex_roe_expiring_24h", "refId": "A" }]
+    },
+    {
+      "id": 5,
+      "title": "Findings by Severity",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "targets": [{ "expr": "artex_findings_by_severity", "legendFormat": "{{severity}}", "refId": "A" }]
+    },
+    {
+      "id": 6,
+      "title": "Auth Failures & Guard Blocks (rate / 5m)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "targets": [
+        { "expr": "increase(artex_auth_failures_total[5m])", "legendFormat": "auth_failures", "refId": "A" },
+        { "expr": "increase(artex_guard_blocks_total[5m])", "legendFormat": "guard_blocks", "refId": "B" }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Active Revoked JWTs",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 12 },
+      "targets": [{ "expr": "artex_jwt_revoked_active", "refId": "A" }]
+    }
+  ]
+}
