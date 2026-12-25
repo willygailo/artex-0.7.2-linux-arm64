@@ -59,6 +59,8 @@ source-artex/web/out/
 nukerat-1.11.1/
 Memory-Research-Autumn/[0-9]*
 
-# Raw local research files (keep only curated AI-memory.md tracked)
+# Raw local research files (keep only curated AI-memory.md and knowledge/ packs tracked)
 Memory-Research-Autumn/*
 !Memory-Research-Autumn/AI-memory.md
+!Memory-Research-Autumn/knowledge/
+!Memory-Research-Autumn/knowledge/**

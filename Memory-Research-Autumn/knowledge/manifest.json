@@ -1,0 +1,113 @@
+{
+  "schema_version": "1.0",
+  "docs": [
+    {
+      "path": "00-governance/authorized-testing-workflow.md",
+      "source_type": "policy",
+      "source_key": "KB-GOV-001",
+      "title": "Authorized Assessment & Human Approval Workflow",
+      "roles": ["planner", "worker", "mainagent", "verifier_worker"],
+      "layers": ["dns", "firewall", "db", "process", "files"],
+      "waves": [0, 5]
+    },
+    {
+      "path": "00-governance/evidence-and-proof-grading.md",
+      "source_type": "policy",
+      "source_key": "KB-GOV-002",
+      "title": "Evidence Binding, Fact vs Finding & Proof Grading",
+      "roles": ["planner", "worker", "verifier_worker", "purple_team_worker"],
+      "layers": ["dns", "firewall", "db", "process", "files"],
+      "waves": [4, 5, 6]
+    },
+    {
+      "path": "01-methodology/target-triage-and-hypotheses.md",
+      "source_type": "owasp",
+      "source_key": "KB-METH-001",
+      "title": "Target Triage, 5-Layer Hypotheses & Wave Dispatch",
+      "roles": ["planner", "osint_scope_worker", "recon_worker"],
+      "layers": ["dns", "firewall", "db", "process", "files"],
+      "waves": [0, 1]
+    },
+    {
+      "path": "01-methodology/local-ai-tool-discipline.md",
+      "source_type": "policy",
+      "source_key": "KB-METH-002",
+      "title": "Local AI Context Discipline, Anti-Poll & Citation Rules",
+      "roles": ["planner", "worker", "mainagent", "cve_intel_worker"],
+      "layers": ["dns", "firewall", "db", "process", "files"],
+      "waves": [0, 1, 2, 3, 4, 5, 6]
+    },
+    {
+      "path": "02-code-audit/secure-code-review-patterns.md",
+      "source_type": "cwe",
+      "source_key": "KB-CODE-001",
+      "title": "Defensive White-Box Code Review & Source-to-Sink Patterns",
+      "roles": ["sast_worker", "verifier_worker", "remediation_worker"],
+      "layers": ["process", "files", "db"],
+      "waves": [4, 5, 6]
+    },
+    {
+      "path": "02-code-audit/secrets-and-supply-chain.md",
+      "source_type": "cwe",
+      "source_key": "KB-CODE-002",
+      "title": "Redacted Secrets Hygiene, SBOM & CI/CD Supply-Chain Review",
+      "roles": ["secrets_worker", "sast_worker", "iac_k8s_worker"],
+      "layers": ["files", "process"],
+      "waves": [2, 4]
+    },
+    {
+      "path": "03-web-api-auth/web-wstg-checklist.md",
+      "source_type": "owasp",
+      "source_key": "KB-WEB-001",
+      "title": "OWASP WSTG Non-Destructive Web Baseline Checklist",
+      "roles": ["webapp_worker", "cms_worker", "browser_worker", "recon_worker"],
+      "layers": ["firewall", "process"],
+      "waves": [1, 3]
+    },
+    {
+      "path": "03-web-api-auth/api-auth-sso-checklist.md",
+      "source_type": "owasp",
+      "source_key": "KB-API-001",
+      "title": "OWASP API Top 10, OAuth 2.0/OIDC/SAML & JWT Hygiene",
+      "roles": ["auth_sso_worker", "webapp_worker", "realtime_api_worker"],
+      "layers": ["process", "firewall"],
+      "waves": [3]
+    },
+    {
+      "path": "04-network-cloud-linux/network-dns-tls-baseline.md",
+      "source_type": "policy",
+      "source_key": "KB-NET-001",
+      "title": "Network Service, DNS Auth, TLS & Edge Isolation Baseline",
+      "roles": ["service_worker", "cloud_worker", "recon_worker"],
+      "layers": ["dns", "firewall", "db"],
+      "waves": [1, 2]
+    },
+    {
+      "path": "04-network-cloud-linux/linux-container-k8s-cis.md",
+      "source_type": "policy",
+      "source_key": "KB-LNX-001",
+      "title": "CIS Linux Host, Container Runtime & Kubernetes Posture",
+      "roles": ["iac_k8s_worker", "cloud_worker", "remediation_worker"],
+      "layers": ["process", "files", "firewall"],
+      "waves": [2, 6]
+    },
+    {
+      "path": "05-ai-llm-mcp/owasp-llm-mcp-review.md",
+      "source_type": "owasp",
+      "source_key": "KB-AI-001",
+      "title": "OWASP GenAI/LLM Top 10, MCP & Local Model Security Review",
+      "roles": ["webapp_worker", "realtime_api_worker", "purple_team_worker"],
+      "layers": ["process", "files"],
+      "waves": [3, 6]
+    },
+    {
+      "path": "06-cve-triage-defense/cve-triage-and-detection.md",
+      "source_type": "cve",
+      "source_key": "KB-CVE-001",
+      "title": "Multi-Source CVE Triage, Backports & Detection Engineering",
+      "roles": ["cve_intel_worker", "purple_team_worker", "remediation_worker"],
+      "layers": ["dns", "firewall", "db", "process", "files"],
+      "waves": [4, 6]
+    }
+  ]
+}
