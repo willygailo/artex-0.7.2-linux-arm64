@@ -102,7 +102,7 @@ export default function HardeningPage() {
           <div>
             <h1 className="font-semibold text-2xl">Hardening Baseline &amp; Drift</h1>
             <p className="text-muted-foreground text-sm">
-              10-domain declarative security policy packs mapped to OWASP ASVS, CIS, and NIST CSF.
+              {policies.length || 15}-domain declarative security policy packs mapped to OWASP ASVS, CIS, and NIST CSF.
             </p>
           </div>
         </div>
@@ -116,7 +116,7 @@ export default function HardeningPage() {
         <Card>
           <CardHeader>
             <CardTitle>Current Posture Score</CardTitle>
-            <CardDescription>Computed deterministically from verified findings across 10 domains.</CardDescription>
+            <CardDescription>Computed deterministically from verified findings across {policies.length || 15} domains.</CardDescription>
           </CardHeader>
           <CardContent>
             <p className="font-bold text-4xl">{scorecard ? `${scorecard.score}/100` : "—"}</p>

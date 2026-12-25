@@ -171,6 +171,7 @@ services:
       ARTEX_POLICIES_DIR: ${ARTEX_POLICIES_DIR:-/app/policies/hardening}
       ARTEX_KNOWLEDGE_DIR: ${ARTEX_KNOWLEDGE_DIR:-/opt/knowledge/knowledge}
       ARTEX_KB_AUTOSEED: ${ARTEX_KB_AUTOSEED:-1}
+      ARTEX_TRAFFIC_CAPTURE: ${ARTEX_TRAFFIC_CAPTURE:-0}
       NVD_API_KEY: ${NVD_API_KEY:-}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       ARTEX_JWT_KEY_DIR: /app/keys
@@ -219,6 +220,10 @@ services:
     init: true
     mem_limit: 1536m
     shm_size: 256m
+    environment:
+      PLAYWRIGHT_PROXY_SERVER: ${PLAYWRIGHT_PROXY_SERVER:-}
+    volumes:
+      - ./data/artex/traffic-ca:/etc/artex-ca:ro
     healthcheck:
       test: ["CMD-SHELL", "curl -sS --max-time 3 -o /dev/null http://127.0.0.1:8931/mcp || exit 1"]
       interval: 15s

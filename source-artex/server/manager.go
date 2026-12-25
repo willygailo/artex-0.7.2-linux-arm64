@@ -399,6 +399,9 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		}
 		if tr != nil {
 			m.traffic = tr
+			if err := exportPublicTrafficCA(tr.CACertPath(), filepath.Join(dir, "traffic-ca", "mitmproxy-ca-cert.pem")); err != nil {
+				log.Printf("[traffic] public CA export skipped: %v", err)
+			}
 			go func() {
 				log.Printf("[traffic] recording proxy on %s (set HTTP_PROXY=%s + trust _ca CA)", proxyAddr, tr.ProxyAddr())
 				if err := tr.Start(); err != nil {
@@ -409,7 +412,17 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	}
 	// Asset auto-completion engine (§5): HTTP probes routed through the recording
 	// proxy (via m.ProxyAddr, which honors the traffic-capture toggle).
-	m.trafficOn = pg.GetBool(settingTrafficCapture, false)
+	// Optional ARTEX_TRAFFIC_CAPTURE supplies the default only when the setting
+	// has not yet been explicitly stored in PostgreSQL.
+	defaultTraffic := false
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("ARTEX_TRAFFIC_CAPTURE"))) {
+	case "1", "true", "on", "yes":
+		defaultTraffic = true
+	}
+	m.trafficOn = pg.GetBool(settingTrafficCapture, defaultTraffic)
+	if m.traffic != nil {
+		m.traffic.SetRecording(m.trafficOn)
+	}
 	// LLM 录制开关（默认关）。录制器每次调用时读取此标志。
 	m.llmRecOn = pg.GetBool(settingLLMRecord, false)
 	// Load persisted web-search config (default: off, ddgs).
@@ -446,6 +459,23 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	return m, nil
 }
 
+// exportPublicTrafficCA copies only the public CA certificate (never the private
+// key) into a dedicated readable directory for sidecar browsers.
+func exportPublicTrafficCA(srcCert, dstCert string) error {
+	data, err := os.ReadFile(srcCert)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(dstCert), 0o755); err != nil {
+		return err
+	}
+	tmp := dstCert + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dstCert)
+}
+
 // TrafficEnabled reports whether traffic capture is on (default off). When off,
 // no proxy/traffic tools/prompt are injected into agents (nothing is recorded).
 func (m *Manager) TrafficEnabled() bool {
@@ -463,6 +493,9 @@ func (m *Manager) SetTrafficEnabled(on bool) error {
 	m.mu.Lock()
 	m.trafficOn = on
 	m.mu.Unlock()
+	if m.traffic != nil {
+		m.traffic.SetRecording(on)
+	}
 	// Inject (on) or strip (off) the recording proxy + CA on the browser MCP so
 	// Playwright routes through the MITM. Must run after the flag flip above, since
 	// ProxyAddr/ProxyCACert honor it. putSettings rebuilds agents next (applyLLM),

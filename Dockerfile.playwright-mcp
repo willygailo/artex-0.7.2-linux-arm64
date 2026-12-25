@@ -13,17 +13,51 @@ RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends ca-certificates curl; \
     npm install -g "${PLAYWRIGHT_MCP_SPEC}"; \
-    npx playwright-core install --with-deps chromium; \
+    node /usr/local/lib/node_modules/@playwright/mcp/node_modules/playwright-core/cli.js install --with-deps chromium; \
+    node -e 'const fs = require("fs"); const pw = require("/usr/local/lib/node_modules/@playwright/mcp/node_modules/playwright-core"); const exe = pw.chromium.executablePath(); if (!fs.existsSync(exe)) { console.error("Missing chromium executable:", exe); process.exit(1); } console.log("Verified chromium:", exe);'; \
     groupadd --gid 10002 pwuser; \
     useradd --uid 10002 --gid 10002 --home-dir /home/pwuser --create-home --shell /bin/sh pwuser; \
     chown -R 10002:10002 /ms-playwright /home/pwuser; \
     rm -rf /var/lib/apt/lists/* /root/.npm
 
+RUN set -eux; \
+    export DEBIAN_FRONTEND=noninteractive; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends libnss3-tools; \
+    rm -rf /var/lib/apt/lists/*
+
+RUN cat <<'EOF' > /usr/local/bin/playwright-mcp-entrypoint
+#!/bin/sh
+set -eu
+CERT_FILE="/etc/artex-ca/mitmproxy-ca-cert.pem"
+if [ -n "${PLAYWRIGHT_PROXY_SERVER:-}" ]; then
+  i=0
+  while [ ! -s "$CERT_FILE" ] && [ "$i" -lt 20 ]; do
+    i=$((i + 1))
+    sleep 1
+  done
+  if [ -s "$CERT_FILE" ]; then
+    mkdir -p "$HOME/.pki/nssdb"
+    if [ ! -f "$HOME/.pki/nssdb/cert9.db" ]; then
+      certutil -N -d "sql:$HOME/.pki/nssdb" --empty-password
+    fi
+    certutil -D -n "artex-mitm-ca" -d "sql:$HOME/.pki/nssdb" >/dev/null 2>&1 || true
+    certutil -A -n "artex-mitm-ca" -t "C,," -i "$CERT_FILE" -d "sql:$HOME/.pki/nssdb"
+    echo "[playwright-mcp] trusted ARTEX public CA and routing via $PLAYWRIGHT_PROXY_SERVER"
+  else
+    echo "[playwright-mcp] WARN: $CERT_FILE missing; HTTPS through $PLAYWRIGHT_PROXY_SERVER may fail" >&2
+  fi
+  exec playwright-mcp "$@" --proxy-server "$PLAYWRIGHT_PROXY_SERVER"
+fi
+exec playwright-mcp "$@"
+EOF
+RUN chmod 0755 /usr/local/bin/playwright-mcp-entrypoint
+
 USER 10002:10002
 EXPOSE 8931
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD ["curl", "-sS", "--max-time", "3", "-o", "/dev/null", "http://127.0.0.1:8931/mcp"]
-ENTRYPOINT ["playwright-mcp"]
+ENTRYPOINT ["/usr/local/bin/playwright-mcp-entrypoint"]
 CMD [ \
   "--headless", \
   "--browser", "chromium", \

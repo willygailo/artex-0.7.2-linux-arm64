@@ -3749,6 +3749,9 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		changed = true
 	}
 	if changed {
+		// Drop cached per-profile ChatAgents too so pinned /chat/ conversations
+		// pick up updated proxy/CA/web-search settings immediately.
+		s.invalidateProfileAgents()
 		// rebuild agents so the new proxy/tools/prompt/web-search take hold (only if LLM configured).
 		s.cfgMu.Lock()
 		cfg, on := s.llmCfg, s.llmOn

@@ -97,6 +97,11 @@ if container_running "artex-playwright-mcp"; then
   else
     fail "playwright-mcp unreachable from artex"
   fi
+  if docker exec artex-playwright-mcp node -e 'const fs=require("fs"); const pw=require("/usr/local/lib/node_modules/@playwright/mcp/node_modules/playwright-core"); const exe=pw.chromium.executablePath(); if(!fs.existsSync(exe)){console.error(exe); process.exit(1);}' >/dev/null 2>&1; then
+    pass "playwright-mcp bundled chromium executable verified"
+  else
+    fail "playwright-mcp bundled chromium executable missing (rebuild artex-playwright-mcp)"
+  fi
 fi
 if container_running "scope-sentry"; then
   ss_code="$(docker exec artex curl -sS -o /dev/null -w '%{http_code}' --max-time 5 http://scope-sentry:8082/mcp || echo '000')"
@@ -141,7 +146,7 @@ done
 echo "--- artex-toolcheck ---"
 docker exec artex artex-toolcheck || warn "artex-toolcheck reported missing optional tools"
 for core_bin in govulncheck gobuster arjun wafw00f dnsrecon strings; do
-  if docker exec artex command -v "$core_bin" >/dev/null 2>&1; then
+  if docker exec artex sh -c "command -v \"$core_bin\"" >/dev/null 2>&1; then
     pass "core parity tool present: $core_bin"
   else
     warn "core parity tool missing (rebuild/stage to populate): $core_bin"

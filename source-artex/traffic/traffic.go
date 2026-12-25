@@ -170,6 +170,10 @@ type Traffic struct {
 	// transparent-passthrough paths honor it (go-mitmproxy's getUpstreamConn),
 	// so no host escapes it. Hot-swappable at runtime via SetUpstreamProxy.
 	upstream atomic.Pointer[url.URL]
+	// recordingPaused lets the server honor settings.traffic_capture even when
+	// an external browser sidecar stays pointed at the proxy port. Zero value
+	// keeps recording enabled for standalone Traffic.Open callers/tests.
+	recordingPaused atomic.Bool
 }
 
 // Open initializes the traffic tree, blob store and SQLite index under dir.
@@ -396,8 +400,19 @@ type sink struct {
 	t *Traffic
 }
 
+// SetRecording controls whether proxied exchanges are persisted to disk/index.
+// When paused, the proxy still forwards requests transparently without recording.
+func (t *Traffic) SetRecording(on bool) {
+	t.recordingPaused.Store(!on)
+}
+
+// Recording reports whether proxied exchanges are currently persisted.
+func (t *Traffic) Recording() bool {
+	return !t.recordingPaused.Load()
+}
+
 func (s *sink) Response(f *mproxy.Flow) {
-	if f.Request == nil || f.Response == nil {
+	if f.Request == nil || f.Response == nil || s.t.recordingPaused.Load() {
 		return
 	}
 	s.t.record(f)
