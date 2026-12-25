@@ -201,8 +201,13 @@ Expected result:
    - Open **System → LLM**: verify your `.env` provider or add a profile (Format, Base URL, Model, API key) → **Test Connection** → set as default.
 
 2. **ScopeSentry Login & API Key** — http://127.0.0.1:8082/
-   - Log in with username **`ScopeSentry`** and the generated password printed at the end of Step 3.
-   - Change the default password, then generate an API key (**`ssk_...`**).
+   - Retrieve the generated username and initial password from container logs:
+     ```bash
+     docker logs scope-sentry 2>&1 | grep -E "User/Password:|Plugin Key:" | tail -n 10
+     ```
+     *(If nothing appears, an existing `./data/scopesentry/mongodb` database was reused — log in with your previous ScopeSentry password.)*
+   - Log in with username **`ScopeSentry`** and that password.
+   - Change the default password immediately, then generate an API key (**`ssk_...`**).
 
 3. **Enable MCP Tools** — http://127.0.0.1:8787/system/mcp
    - **`browser`** (`http://playwright-mcp:8931/mcp`, `HTTP` + `ON`): click **Refresh / Discover tools** → enable visibility for `Worker`, `Browser Worker`, `Auto`, `Pentest`, `Retester`.
