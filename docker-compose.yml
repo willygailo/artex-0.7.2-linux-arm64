@@ -169,6 +169,8 @@ services:
       ARTEX_CVE_INTEL_ONLINE: ${ARTEX_CVE_INTEL_ONLINE:-1}
       ARTEX_CVE_CACHE_TTL_HOURS: ${ARTEX_CVE_CACHE_TTL_HOURS:-24}
       ARTEX_POLICIES_DIR: ${ARTEX_POLICIES_DIR:-/app/policies/hardening}
+      ARTEX_KNOWLEDGE_DIR: ${ARTEX_KNOWLEDGE_DIR:-/opt/knowledge/knowledge}
+      ARTEX_KB_AUTOSEED: ${ARTEX_KB_AUTOSEED:-1}
       NVD_API_KEY: ${NVD_API_KEY:-}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       ARTEX_JWT_KEY_DIR: /app/keys
@@ -182,6 +184,7 @@ services:
       - ./policies:/app/policies:ro
       - ./wordlists:/opt/wordlists:ro
       - ./Memory-Research-Autumn/AI-memory.md:/opt/knowledge/AI-memory.md:ro
+      - ./Memory-Research-Autumn/knowledge:/opt/knowledge/knowledge:ro
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS --max-time 3 http://127.0.0.1:8787/readyz >/dev/null || exit 1"]
       interval: 15s

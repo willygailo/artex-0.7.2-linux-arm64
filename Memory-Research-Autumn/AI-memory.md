@@ -8,6 +8,8 @@ Curated, read-only reference index of authoritative public cybersecurity sources
 > - **Never auto-execute PoCs:** Do not blindly run downloaded scripts/PoCs from Exploit-DB or external repositories. Verify vulnerabilities safely and non-destructively inside approved scope.
 > - **Mandatory redaction:** Never store raw credentials, tokens, cookies, JWTs, or private keys in facts, findings, or reports (`ARTEX_REDACT_SECRETS=1`).
 
+> **Structured Knowledge Packs (Local-AI & Brain KB):** See [`knowledge/INDEX.md`](knowledge/INDEX.md) and [`knowledge/manifest.json`](knowledge/manifest.json) for 12 compact (≤ 8 KB each), role-routed defensive packs auto-seeded into PostgreSQL `kb_documents` (`ARTEX_KB_AUTOSEED=1`, manual sync via `POST /api/brain/kb/sync`) and queried via `brain_kb_search`. Only manifest-listed `.md` files are mounted (`/opt/knowledge/knowledge:ro`) or indexed; raw numbered files are strictly quarantined.
+
 ---
 
 ## 1. Vulnerability & Exploit Databases (CVE Triage & Reference)
@@ -38,8 +40,8 @@ Curated, read-only reference index of authoritative public cybersecurity sources
 
 > **Additional Ecosystem Advisories (see `/opt/wordlists/cve-references.json`):** Android Security Bulletins (`https://source.android.com/docs/security/bulletin`), PostgreSQL Security (`https://www.postgresql.org/support/security/`), Nginx Security (`https://nginx.org/en/security_advisories.html`), Alpine SecDB (`https://security.alpinelinux.org/`), Cisco PSIRT, FortiGuard, Palo Alto, Juniper, and CISA ICS/Firmware advisories.
 >
-> **Swarm Lookup Extension:** `cve_intel_worker` → Sections 1, 2, 6 + Machine-Readable Feeds above (53 CPE mappings in `wordlists/tech-cpe-map.json`, `sbom_diff`); `remediation_worker` → Sections 2, 4, 6 + `remediation-tracking` skill (13 hardening YAML policy packs in `policies/hardening/`).
-> **Platform Inventory & Controls (Phase 2):** 44 host skills (43 mounted; `edr-bypass-re` quarantined), `verify_finding`, `update_hypothesis_status`, optional Tier B (`INSTALL_REDTEAM_API_PACK=1`) / Tier C (`INSTALL_CICD_IAC_PACK=1`) packs, persistent JWT revocation + `token_version`, optional `ARTEX_STRICT_RBAC=1` (`approval_users`, `roe_audit_log`, `POST /api/tasks/{id}/roe/revoke`), single-use 60s `POST /api/auth/sse-ticket`, immutable `task_reports` (`findings_json`/`csv_body`), SARIF `partialFingerprints`, `GET /metrics`, rotating JSONL audit log, and optional `egress` Compose profile.
+> **Swarm Lookup Extension:** `cve_intel_worker` → Sections 1, 2, 6 + Machine-Readable Feeds above (53 CPE mappings in `wordlists/tech-cpe-map.json`, `sbom_diff`, offline sync via `scripts/cve-offline-sync.sh`); `remediation_worker` → Sections 2, 4, 6 + `remediation-tracking` skill (15 hardening YAML policy packs in `policies/hardening/`).
+> **Platform Inventory & Controls (Phase 3):** 44 host skills (43 mounted; `edr-bypass-re` quarantined), `verify_finding`, `update_hypothesis_status`, optional Tier B/C packs, keyless local AI LLM (`--profile local-llm`, `LLM Doctor`), Caddy TLS (`--profile tls`), Prometheus/Grafana (`--profile observability`), persistent JWT revocation + `token_version`, optional `ARTEX_STRICT_RBAC=1` (`/system/users`, `roe_audit_log`, `POST /api/tasks/{id}/roe/revoke`), single-use 60s `POST /api/auth/sse-ticket` (migrated across all 5 frontend callers), immutable `task_reports` (`bundle_sha256`), SARIF `partialFingerprints`, rotating JSONL audit log, and optional `egress` Compose profile.
 
 ---
 

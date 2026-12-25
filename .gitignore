@@ -57,6 +57,7 @@ source-artex/web/out/
 
 # QUARANTINE: untracked third-party C2/RAT tooling (~44 MB) — never stage, commit, or ship
 nukerat-1.11.1/
+Memory-Research-Autumn/[0-9]*
 
 # Raw local research files (keep only curated AI-memory.md tracked)
 Memory-Research-Autumn/*

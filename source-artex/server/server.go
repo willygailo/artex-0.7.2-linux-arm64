@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/brain"
 	"github.com/Autumn-27/artex/cveintel"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/intercept"
@@ -247,6 +248,18 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		// Fill the tool cache for any enabled MCP that has none yet (notably the
 		// seeded browser MCP on first run). Async so it never blocks startup.
 		go s.discoverEmptyMCPsOnStartup()
+		if kbAutoSeedEnabled() {
+			kbDir := resolveKnowledgeDir(keyDir)
+			go func() {
+				seedCtx, cancel := context.WithTimeout(s.ctx, 15*time.Second)
+				defer cancel()
+				if stats, serr := brain.SeedFromDir(seedCtx, brain.NewStore(m.pg), kbDir); serr != nil {
+					log.Printf("[brain] knowledge auto-seed skipped (%s): %v", kbDir, serr)
+				} else {
+					log.Printf("[brain] seeded %d curated knowledge docs from %s (skipped=%d)", stats.Seeded, kbDir, stats.Skipped)
+				}
+			}()
+		}
 		logSink.SetDB(ctx, m.pg) // restore last 100 log rows and enable async persistence
 	}
 	// precedence: persisted DB config > env.

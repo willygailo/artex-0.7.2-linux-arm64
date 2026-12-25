@@ -3,6 +3,8 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -12,6 +14,7 @@ import (
 func (s *Server) registerDefensiveBrainRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/brain/kb/search", s.brainKBSearch)
 	mux.HandleFunc("POST /api/brain/kb", s.brainKBUpsert)
+	mux.HandleFunc("POST /api/brain/kb/sync", s.requireRole(s.brainKBSync, "admin", "operator"))
 	mux.HandleFunc("POST /api/brain/correlate", s.brainCorrelate)
 	mux.HandleFunc("GET /api/brain/proposals", s.brainListProposals)
 	mux.HandleFunc("POST /api/brain/proposals", s.brainCreateProposal)
@@ -55,6 +58,47 @@ func (s *Server) brainKBUpsert(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"document": saved})
+}
+
+func resolveKnowledgeDir(baseDir string) string {
+	if v := strings.TrimSpace(os.Getenv("ARTEX_KNOWLEDGE_DIR")); v != "" {
+		return v
+	}
+	candidates := []string{
+		"/opt/knowledge/knowledge",
+		filepath.Join(baseDir, "Memory-Research-Autumn", "knowledge"),
+		filepath.Join(baseDir, "..", "Memory-Research-Autumn", "knowledge"),
+	}
+	for _, c := range candidates {
+		if info, err := os.Stat(filepath.Join(c, "manifest.json")); err == nil && !info.IsDir() {
+			return c
+		}
+	}
+	return "/opt/knowledge/knowledge"
+}
+
+func kbAutoSeedEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("ARTEX_KB_AUTOSEED"))) {
+	case "0", "false", "off", "no":
+		return false
+	default:
+		return true
+	}
+}
+
+// POST /api/brain/kb/sync seeds curated knowledge packs listed in manifest.json.
+func (s *Server) brainKBSync(w http.ResponseWriter, r *http.Request) {
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	dir := resolveKnowledgeDir(".")
+	stats, err := brain.SeedFromDir(r.Context(), brain.NewStore(pg), dir)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "knowledge sync failed: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"dir": dir, "stats": stats})
 }
 
 func (s *Server) brainCorrelate(w http.ResponseWriter, r *http.Request) {

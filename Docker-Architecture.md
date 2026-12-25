@@ -205,6 +205,8 @@ security overlays (matching [`docker-compose.yml`](docker-compose.yml)).
     (5,123 curated entries + 53 CPE mappings)
   ./Memory-Research-Autumn/       --------> artex                   /opt/knowledge/
     AI-memory.md                                                      AI-memory.md             ro
+    knowledge/ (12 curated packs, manifest allowlist -> kb_documents) knowledge/               ro
+    (raw [0-9]* files are quarantined — NOT mounted, NOT indexed)
   ./deploy/egress/allowlist.conf  --------> artex-egress-proxy      /etc/squid/squid.conf      ro
   ./data/scopesentry/mongodb      --------> scopesentry-mongodb     /data/db                   rw
   ./data/scopesentry/redis        --------> scopesentry-redis       /data                      rw

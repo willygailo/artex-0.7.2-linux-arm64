@@ -187,6 +187,39 @@ else
 fi
 
 echo
+echo "=== 2d. Defensive Knowledge Base (Memory-Research-Autumn/knowledge) ==="
+if python3 - "$ROOT_DIR" <<'PY'
+import json, pathlib, re, sys
+
+root = pathlib.Path(sys.argv[1]) / "Memory-Research-Autumn" / "knowledge"
+man_path = root / "manifest.json"
+if not man_path.exists():
+    print("MISSING Memory-Research-Autumn/knowledge/manifest.json", file=sys.stderr)
+    sys.exit(1)
+man = json.loads(man_path.read_text(encoding="utf-8"))
+assert man.get("schema_version") == "1.0", "schema_version must be 1.0"
+allowed = {"cve", "cwe", "owasp", "policy", "verified_fix"}
+docs = man.get("docs", [])
+assert len(docs) >= 12, f"expected >=12 docs, got {len(docs)}"
+for d in docs:
+    rel = d["path"]
+    assert not rel.startswith("/") and ".." not in rel and rel.endswith(".md"), f"unsafe path {rel}"
+    base = pathlib.Path(rel).name
+    assert not re.match(r"^[0-9]", base), f"numeric raw file rejected: {rel}"
+    assert d["source_type"] in allowed, f"bad source_type: {d['source_type']}"
+    p = (root / rel).resolve()
+    assert str(p).startswith(str(root.resolve()) + "/") and p.is_file(), f"missing/escaping {rel}"
+    sz = p.stat().st_size
+    assert 0 < sz <= 16384, f"size out of bounds ({sz}B) for {rel}"
+print(f"Validated {len(docs)} curated knowledge packs (<=16KB each, zero raw numeric refs)")
+PY
+then
+  pass "Memory-Research-Autumn/knowledge manifest & packs valid"
+else
+  fail "Memory-Research-Autumn/knowledge validation failed"
+fi
+
+echo
 echo "=== 3. Wordlist hygiene (fetch-seclists.sh --verify-local) ==="
 if ./wordlists/fetch-seclists.sh --verify-local; then
   pass "Bundled wordlists hygiene valid"
