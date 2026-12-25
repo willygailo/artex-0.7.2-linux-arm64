@@ -106,19 +106,21 @@ All host ports bind to `127.0.0.1` by default (`ARTEX_BIND_ADDR`).
   - `REQUIRE_TOOL_SHA256=1` *(default `1` in `docker-compose.yml` & `.env.example`; `0` in standalone `Dockerfile`)*: fail closed against [`deploy/tool-pins.env`](deploy/tool-pins.env) (**33** verified dual-arch `amd64`/`arm64` SHA-256 pins, installed via [`scripts/docker-install-packs.sh`](scripts/docker-install-packs.sh))
 - **Assets**: `nuclei-templates`, `sqlmap`, [`wordlists/`](wordlists/) (**5,123** priority-ordered curated entries / ~47.5 KB across `common.txt`, `api.txt`, `subdomains.txt`, `params.txt`, plus `well-known-security.txt`, `tech-cpe-map.json` with **53** mappings incl. AI/cloud/gateway stacks, and `cve-references.json` with **6** primary feeds, exposed via `WORDLISTS_DIR` & `FFUF_WORDLISTS_DIR`, plus `fetch-seclists.sh` with `--verify-local`, `--only`, `--refresh`, and `--clean-cache`), **13** declarative hardening YAML policy packs in [`policies/hardening/`](policies/hardening/) (baked into `/app/policies/hardening` and mounted read-only via `ARTEX_POLICIES_DIR`), and [`Memory-Research-Autumn/AI-memory.md`](Memory-Research-Autumn/AI-memory.md) + **12 compact curated knowledge packs** in [`Memory-Research-Autumn/knowledge/`](Memory-Research-Autumn/knowledge/INDEX.md) (mounted read-only at `/opt/knowledge/knowledge:ro`, auto-seeded into PostgreSQL `kb_documents` via `ARTEX_KB_AUTOSEED=1`, manual `POST /api/brain/kb/sync`; raw numbered files quarantined outside Git/Docker/KB).
 
-### 44 host skills / 43 mounted ([`skills/`](skills/))
+### 47 host skills / 46 mounted ([`skills/`](skills/))
 
 `api-recon`, `api-security`, `asset-inventory-classification`, `auth-oauth-sso-audit`,
 `bbot-recon`, `cicd-pipeline-audit`, `cloud-storage-exposure`, `cms-framework-audit`,
-`codeaudit`, `cors-csp-audit`, `cve-intelligence`, `cvss-epss-scoring`,
-`detection-telemetry-audit`, `dns-audit`, `ecosystem-cve-audit`, `executive-reporting`,
-`finding-evidence`, `ghidra`, `graphql-jwt-audit`, `gsc-sast`, `iac-cloud-posture`,
-`kubernetes-container-audit`, `llm-ai-mcp-audit`, `mobile-api-audit`, `network-service-recon`,
-`nuclei-scan`, `origin-ip-reveal`, `patch-diff`, `playwright-cli`, `purple-team-validation`,
-`rea`, `red-team-planner`, `remediation-tracking`, `scopesentry`, `secrets-hygiene`,
-`supply-chain-sbom`, `third-party-code-review`, `vulnerability-correlation`,
-`waf-cdn-hygiene`, `web-app-testing`, `web-content-discovery`, `websocket-grpc-audit`,
-`web-tls-headers`. *(Quarantined: `skills/edr-bypass-re` remains excluded via `.dockerignore` and is not mounted or used.)*
+`codeaudit`, `contact-metadata-hygiene`, `cors-csp-audit`, `cve-intelligence`,
+`cvss-epss-scoring`, `database-exposure-audit`, `detection-telemetry-audit`, `dns-audit`,
+`ecosystem-cve-audit`, `executive-reporting`, `finding-evidence`, `ghidra`,
+`graphql-jwt-audit`, `gsc-sast`, `iac-cloud-posture`, `kubernetes-container-audit`,
+`llm-ai-mcp-audit`, `mobile-api-audit`, `network-service-recon`, `nuclei-scan`,
+`origin-ip-reveal`, `patch-diff`, `playwright-cli`, `purple-team-validation`, `rea`,
+`red-team-planner`, `remediation-tracking`, `scopesentry`, `secrets-hygiene`,
+`ssh-ftp-smb-posture`, `supply-chain-sbom`, `third-party-code-review`,
+`vulnerability-correlation`, `waf-cdn-hygiene`, `web-app-testing`,
+`web-content-discovery`, `websocket-grpc-audit`, `web-tls-headers`.
+*(Quarantined: `skills/edr-bypass-re` remains excluded via `.dockerignore` and is not mounted or used.)*
 
 ### 15 hardening policy packs ([`policies/hardening/`](policies/hardening/))
 
@@ -149,7 +151,7 @@ All host ports bind to `127.0.0.1` by default (`ARTEX_BIND_ADDR`).
   - **Task Hypotheses & Weakspot Board:** `GET/POST /api/tasks/{id}/hypotheses`, `PATCH /api/tasks/{id}/hypotheses/{hid}` (also wired directly into the Planner via `brain_kb_search`, `brain_correlate`, `list_hardening_gaps`, `record_hypotheses`, `update_hypothesis_status`, `list_hypotheses`, and `propose_kb_improvement`).
   - **Hardening Policies & Task-Scoped Drift:** `GET /api/hardening/policies`, `GET /api/hardening/scorecard`, `POST /api/hardening/snapshots`, `GET /api/hardening/drift` (optional `?task_id=`).
   - **Human-Gated Eval Loop:** `GET/POST /api/eval/feedback`, `GET/POST /api/eval/runs`, `POST /api/eval/calibrate`.
-  - **5-Layer Read-Only Surface & Exposure Map:** `GET /api/tasks/{id}/surface`, `POST /api/tasks/{id}/surface/rebuild` (`dns`, `firewall`, `db` → *Access, Encryption & Backup Posture*, `process`, `files`), including deterministic `AssetGroup` rollups grouped by root domain, company, and subnet (`/24` IPv4, `/64` IPv6).
+  - **5-Layer Read-Only Surface & Exposure Map:** `GET /api/tasks/{id}/surface`, `POST /api/tasks/{id}/surface/rebuild` (`dns`, `firewall`, `db` → *Access, Encryption & Backup Posture*, `process`, `files`), including deterministic `AssetGroup` rollups (`/24` IPv4, `/64` IPv6) and `BuildExposurePaths` multi-hop choke-point fixes (`exposure_paths`, `top_fixes`).
 - **CVE Intelligence, SBOM & Remediation Tracking** (`source-artex/server/cve_api.go`, `source-artex/server/sbom_api.go`):
   `GET /api/cve/search`, `POST /api/cve/sync`, `GET /api/cve/sync/status`, `POST /api/cve/import`,
   `POST /api/cve/correlate/{taskID}`, `GET /api/cve/{id}`, `POST /api/findings/{id}/cve-enrich`,

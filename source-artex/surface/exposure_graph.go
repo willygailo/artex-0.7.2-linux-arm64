@@ -51,15 +51,37 @@ type AssetGroup struct {
 	RiskScore   int            `json:"risk_score"`
 }
 
+// ExposurePath models a read-only theoretical multi-hop defensive risk path
+// across infrastructure layers inside one asset group (zero live chaining).
+type ExposurePath struct {
+	GroupKey    string   `json:"group_key"`
+	Layers      []string `json:"layers"`
+	RiskScore   int      `json:"risk_score"`
+	HasKEV      bool     `json:"has_kev,omitempty"`
+	FindingIDs  []int64  `json:"finding_ids,omitempty"`
+	ChokePoint  string   `json:"choke_point"`
+	Remediation string   `json:"remediation"`
+}
+
+// ChokePointFix ranks single remediation actions eliminating the most theoretical paths.
+type ChokePointFix struct {
+	Layer       string `json:"layer"`
+	PathsImpact int    `json:"paths_impacted"`
+	Priority    string `json:"priority"`
+	Action      string `json:"action"`
+}
+
 // TaskSurfaceSnapshot is returned by GET /api/tasks/{id}/surface.
 type TaskSurfaceSnapshot struct {
-	TaskID       int64           `json:"task_id"`
-	Layers       []LayerSummary  `json:"layers"`
-	DBPosture    []DBPostureItem `json:"db_posture"`
-	Links        []ExposureLink  `json:"exposure_links"`
-	ChokePoints  []ChokePoint    `json:"choke_points"`
-	Groups       []AssetGroup    `json:"groups,omitempty"`
-	EdgesByGroup map[string]int  `json:"edges_by_group,omitempty"`
+	TaskID        int64           `json:"task_id"`
+	Layers        []LayerSummary  `json:"layers"`
+	DBPosture     []DBPostureItem `json:"db_posture"`
+	Links         []ExposureLink  `json:"exposure_links"`
+	ChokePoints   []ChokePoint    `json:"choke_points"`
+	Groups        []AssetGroup    `json:"groups,omitempty"`
+	EdgesByGroup  map[string]int  `json:"edges_by_group,omitempty"`
+	ExposurePaths []ExposurePath  `json:"exposure_paths,omitempty"`
+	TopFixes      []ChokePointFix `json:"top_fixes,omitempty"`
 }
 
 func subnetKeyForIP(raw string) string {
@@ -424,6 +446,103 @@ func (s *Store) ListLinks(ctx context.Context, taskID int64) ([]ExposureLink, er
 		out = append(out, l)
 	}
 	return out, rows.Err()
+}
+
+// BuildExposurePaths derives read-only theoretical multi-hop risk paths per
+// AssetGroup and ranks single defensive choke-point fixes (zero lateral movement).
+func BuildExposurePaths(groups []AssetGroup, findings []*db.DBFinding) ([]ExposurePath, []ChokePointFix) {
+	canonicalOrder := []string{LayerDNS, LayerFirewall, LayerProcess, LayerFiles, LayerDB}
+	sevByLayer := map[string]int{}
+	kevByLayer := map[string]bool{}
+	fidsByLayer := map[string][]int64{}
+	for _, f := range findings {
+		if f == nil {
+			continue
+		}
+		l := ClassifyFindingLayer(f)
+		sevByLayer[l] += db.SeverityRank(f.Severity) * 10
+		fidsByLayer[l] = append(fidsByLayer[l], f.ID)
+		if f.IsKEV {
+			kevByLayer[l] = true
+		}
+	}
+
+	var paths []ExposurePath
+	impact := map[string]int{}
+	for _, g := range groups {
+		var chain []string
+		score := 0
+		hasKEV := false
+		var fids []int64
+		seenF := map[int64]bool{}
+		for _, l := range canonicalOrder {
+			if g.LayerCounts[l] > 0 {
+				chain = append(chain, l)
+				score += sevByLayer[l]
+				if kevByLayer[l] {
+					hasKEV = true
+					score += 20
+				}
+				for _, fid := range fidsByLayer[l] {
+					if !seenF[fid] {
+						seenF[fid] = true
+						fids = append(fids, fid)
+					}
+				}
+			}
+		}
+		if len(chain) < 2 {
+			continue
+		}
+		if score > 100 {
+			score = 100
+		}
+		choke := chain[0]
+		if len(chain) > 1 && g.LayerCounts[LayerFirewall] > 0 {
+			choke = LayerFirewall
+		}
+		if kevByLayer[LayerProcess] {
+			choke = LayerProcess
+		}
+		for _, l := range chain {
+			impact[l]++
+		}
+		paths = append(paths, ExposurePath{
+			GroupKey:    g.Key,
+			Layers:      chain,
+			RiskScore:   score,
+			HasKEV:      hasKEV,
+			FindingIDs:  fids,
+			ChokePoint:  choke,
+			Remediation: guard.RedactSecrets(LayerCatalog[choke].DefaultRec),
+		})
+	}
+	sort.Slice(paths, func(i, j int) bool {
+		if paths[i].RiskScore != paths[j].RiskScore {
+			return paths[i].RiskScore > paths[j].RiskScore
+		}
+		return paths[i].GroupKey < paths[j].GroupKey
+	})
+	var fixes []ChokePointFix
+	for l, cnt := range impact {
+		prio := "medium"
+		if cnt >= 2 || kevByLayer[l] || sevByLayer[l] >= 40 {
+			prio = "high"
+		}
+		fixes = append(fixes, ChokePointFix{
+			Layer:       l,
+			PathsImpact: cnt,
+			Priority:    prio,
+			Action:      guard.RedactSecrets(LayerCatalog[l].DefaultRec),
+		})
+	}
+	sort.Slice(fixes, func(i, j int) bool {
+		if fixes[i].PathsImpact != fixes[j].PathsImpact {
+			return fixes[i].PathsImpact > fixes[j].PathsImpact
+		}
+		return fixes[i].Layer < fixes[j].Layer
+	})
+	return paths, fixes
 }
 
 // EnsureRedactedControl verifies no accidentally unmasked token remains in notes.

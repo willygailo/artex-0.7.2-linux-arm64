@@ -38,6 +38,7 @@ func (s *Server) taskSurfaceGet(w http.ResponseWriter, r *http.Request) {
 	dbPosture := surface.BuildDBPosture(assets, findings)
 	links, chokes := surface.BuildExposureGraph(id, assets, findings)
 	groups, edgesByGroup := surface.BuildAssetGroups(assets, findings)
+	paths, topFixes := surface.BuildExposurePaths(groups, findings)
 	if s.m != nil && s.m.pg != nil {
 		if stored, err := surface.NewStore(s.m.pg).ListLinks(r.Context(), id); err == nil && len(stored) > 0 {
 			links = stored
@@ -50,13 +51,15 @@ func (s *Server) taskSurfaceGet(w http.ResponseWriter, r *http.Request) {
 		chokes = []surface.ChokePoint{}
 	}
 	writeJSON(w, http.StatusOK, surface.TaskSurfaceSnapshot{
-		TaskID:       id,
-		Layers:       layers,
-		DBPosture:    dbPosture,
-		Links:        links,
-		ChokePoints:  chokes,
-		Groups:       groups,
-		EdgesByGroup: edgesByGroup,
+		TaskID:        id,
+		Layers:        layers,
+		DBPosture:     dbPosture,
+		Links:         links,
+		ChokePoints:   chokes,
+		Groups:        groups,
+		EdgesByGroup:  edgesByGroup,
+		ExposurePaths: paths,
+		TopFixes:      topFixes,
 	})
 }
 
@@ -73,6 +76,7 @@ func (s *Server) taskSurfaceRebuild(w http.ResponseWriter, r *http.Request) {
 	dbPosture := surface.BuildDBPosture(assets, findings)
 	links, chokes := surface.BuildExposureGraph(id, assets, findings)
 	groups, edgesByGroup := surface.BuildAssetGroups(assets, findings)
+	paths, topFixes := surface.BuildExposurePaths(groups, findings)
 	if err := surface.NewStore(pg).ReplaceLinks(r.Context(), id, links); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -88,12 +92,14 @@ func (s *Server) taskSurfaceRebuild(w http.ResponseWriter, r *http.Request) {
 		chokes = []surface.ChokePoint{}
 	}
 	writeJSON(w, http.StatusOK, surface.TaskSurfaceSnapshot{
-		TaskID:       id,
-		Layers:       layers,
-		DBPosture:    dbPosture,
-		Links:        stored,
-		ChokePoints:  chokes,
-		Groups:       groups,
-		EdgesByGroup: edgesByGroup,
+		TaskID:        id,
+		Layers:        layers,
+		DBPosture:     dbPosture,
+		Links:         stored,
+		ChokePoints:   chokes,
+		Groups:        groups,
+		EdgesByGroup:  edgesByGroup,
+		ExposurePaths: paths,
+		TopFixes:      topFixes,
 	})
 }

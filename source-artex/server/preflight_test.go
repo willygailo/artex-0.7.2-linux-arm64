@@ -45,4 +45,13 @@ func TestEvaluatePreflightClassificationAndRoEGate(t *testing.T) {
 	if !badRes.HasInvalidTargets {
 		t.Fatalf("expected invalid target flag: %+v", badRes)
 	}
+	if len(res.DraftWavePlan) < 5 || len(res.InitialHypotheses) < 3 || len(res.ApprovalGates) < 3 {
+		t.Fatalf("expected draft wave plan, initial hypotheses, and approval gates: waves=%d hyp=%d gates=%d",
+			len(res.DraftWavePlan), len(res.InitialHypotheses), len(res.ApprovalGates))
+	}
+	for _, w := range res.DraftWavePlan {
+		if !w.ReadOnly {
+			t.Fatalf("expected all draft wave steps read-only by default, got wave %d", w.Wave)
+		}
+	}
 }

@@ -23,6 +23,16 @@ type PreflightTargetResult struct {
 	SurfaceHints []string `json:"surface_hints,omitempty"`
 }
 
+// PreflightWaveStep summarizes one read-only planned wave shown to the operator before launch.
+type PreflightWaveStep struct {
+	Wave             int      `json:"wave"`
+	Name             string   `json:"name"`
+	Roles            []string `json:"roles"`
+	Skills           []string `json:"skills"`
+	RequiresApproval bool     `json:"requires_approval"`
+	ReadOnly         bool     `json:"read_only"`
+}
+
 // PreflightResponse is returned by POST /api/tasks/preflight.
 type PreflightResponse struct {
 	Targets                 []PreflightTargetResult `json:"targets"`
@@ -36,6 +46,9 @@ type PreflightResponse struct {
 	HasInvalidTargets       bool                    `json:"has_invalid_targets"`
 	Warnings                []string                `json:"warnings,omitempty"`
 	PreflightChecklist      []string                `json:"preflight_checklist"`
+	DraftWavePlan           []PreflightWaveStep     `json:"draft_wave_plan,omitempty"`
+	InitialHypotheses       []string                `json:"initial_hypotheses,omitempty"`
+	ApprovalGates           []string                `json:"approval_gates,omitempty"`
 }
 
 func splitTargetTokens(raw string) []string {
@@ -239,7 +252,73 @@ func evaluatePreflight(rawTarget, requestedPlaybook string, globalRules []db.Ass
 			resp.RecommendedRoles = append(resp.RecommendedRoles, r.Key)
 		}
 	}
+	resp.DraftWavePlan = buildDraftWavePlan(resp.Targets)
+	resp.InitialHypotheses = buildInitialHypotheses(resp.Targets)
+	resp.ApprovalGates = []string{
+		"Human approval required before any active probe beyond conservative rate limits",
+		"Human approval required before any state-changing HTTP method or authenticated A/B account test",
+		"New subdomains/subnets outside initial ScopeGuard allowlist remain third_party_intel until approved",
+		"Secrets stay redacted offline (ARTEX_REDACT_SECRETS=1); zero credential brute-force or lateral movement",
+	}
 	return resp
+}
+
+func buildDraftWavePlan(targets []PreflightTargetResult) []PreflightWaveStep {
+	hasNet, hasWeb, hasDomain := false, false, false
+	for _, t := range targets {
+		switch t.Kind {
+		case "ip", "cidr":
+			hasNet = true
+		case "url":
+			hasWeb = true
+		case "domain":
+			hasDomain = true
+		}
+	}
+	steps := []PreflightWaveStep{
+		{Wave: 0, Name: "Preflight, RoE & Brain KB Hypotheses", Roles: []string{"planner"}, Skills: []string{"red-team-planner", "contact-metadata-hygiene"}, RequiresApproval: false, ReadOnly: true},
+	}
+	if hasDomain || hasWeb {
+		steps = append(steps, PreflightWaveStep{Wave: 1, Name: "Passive Recon, DNS & Public Metadata", Roles: []string{"osint_scope_worker", "recon_worker"}, Skills: []string{"dns-audit", "contact-metadata-hygiene", "bbot-recon"}, RequiresApproval: false, ReadOnly: true})
+	}
+	if hasNet || hasDomain || hasWeb {
+		steps = append(steps, PreflightWaveStep{Wave: 2, Name: "Service, SSH/FTP/SMB, DB & Edge Posture", Roles: []string{"service_worker", "cloud_worker", "iac_k8s_worker"}, Skills: []string{"network-service-recon", "ssh-ftp-smb-posture", "database-exposure-audit", "waf-cdn-hygiene"}, RequiresApproval: true, ReadOnly: true})
+	}
+	if hasWeb || hasDomain {
+		steps = append(steps, PreflightWaveStep{Wave: 3, Name: "Web, TLS, API & Auth Hygiene", Roles: []string{"webapp_worker", "auth_sso_worker", "browser_worker"}, Skills: []string{"web-tls-headers", "web-content-discovery", "api-security", "auth-oauth-sso-audit"}, RequiresApproval: true, ReadOnly: true})
+	}
+	steps = append(steps,
+		PreflightWaveStep{Wave: 4, Name: "Targeted Safe Screening, Secrets & CVE Intel", Roles: []string{"nuclei_worker", "secrets_worker", "sast_worker", "cve_intel_worker"}, Skills: []string{"nuclei-scan", "secrets-hygiene", "supply-chain-sbom", "cve-intelligence"}, RequiresApproval: true, ReadOnly: true},
+		PreflightWaveStep{Wave: 5, Name: "Independent Proof Verification", Roles: []string{"verifier_worker"}, Skills: []string{"finding-evidence"}, RequiresApproval: true, ReadOnly: true},
+		PreflightWaveStep{Wave: 6, Name: "Exposure-Path Choke Points & Remediation Report", Roles: []string{"purple_team_worker", "remediation_worker"}, Skills: []string{"purple-team-validation", "remediation-tracking", "executive-reporting"}, RequiresApproval: false, ReadOnly: true},
+	)
+	return steps
+}
+
+func buildInitialHypotheses(targets []PreflightTargetResult) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(s string) {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	for _, t := range targets {
+		switch t.Kind {
+		case "domain":
+			add("[dns] Verify DNSSEC, CAA, SPF/DMARC/MTA-STS, and dangling CNAME hygiene")
+			add("[firewall] Verify TLS 1.2/1.3, HSTS, edge header posture, and origin isolation")
+			add("[files] Check public /.well-known/security.txt and unintended config/sourcemap exposure (redacted)")
+		case "url":
+			add("[firewall] Audit HTTP->HTTPS redirect, CSP/CORS, cookie flags, and rate limiting")
+			add("[process] Review API/authz boundaries (OWASP API Top 10 / WSTG) using non-destructive checks")
+		case "ip", "cidr":
+			add("[process] Inventory listening TCP services (unprivileged -sT -sV) and SSH/FTP/SMB banner posture")
+			add("[db] Check whether DB/cache ports (5432/3306/6379/27017) are publicly reachable without TLS/auth")
+		}
+	}
+	return out
 }
 
 func (s *Server) taskPreflight(w http.ResponseWriter, r *http.Request) {

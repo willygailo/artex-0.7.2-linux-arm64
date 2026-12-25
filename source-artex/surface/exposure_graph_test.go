@@ -45,3 +45,23 @@ func TestBuildExposureGraphIsolatesGroups(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildExposurePathsAndTopFixes(t *testing.T) {
+	p443, p5432 := 443, 5432
+	assets := []*db.Asset{
+		{ID: 1, Type: "subdomain", RootDomain: "app.example", IP: "203.0.113.10", Port: &p443},
+		{ID: 2, Type: "service", RootDomain: "app.example", IP: "203.0.113.20", Port: &p5432, ServiceName: "postgresql"},
+		{ID: 3, Type: "endpoint", RootDomain: "app.example", IP: "203.0.113.30"},
+	}
+	findings := []*db.DBFinding{
+		{ID: 101, Name: "Outdated App Runtime", VulnClass: "cve", Severity: "critical", IsKEV: true},
+	}
+	groups, _ := BuildAssetGroups(assets, findings)
+	paths, fixes := BuildExposurePaths(groups, findings)
+	if len(paths) == 0 || len(fixes) == 0 {
+		t.Fatalf("expected exposure paths and top fixes, got paths=%d fixes=%d", len(paths), len(fixes))
+	}
+	if !paths[0].HasKEV || paths[0].RiskScore == 0 {
+		t.Fatalf("expected KEV-weighted risk score, got %+v", paths[0])
+	}
+}

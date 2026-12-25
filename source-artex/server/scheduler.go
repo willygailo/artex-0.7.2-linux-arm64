@@ -129,6 +129,27 @@ func (sc *Scheduler) step() {
 	sc.fireToolCalls(triggers)
 	sc.fireTaskCreates(triggers)
 	sc.warnExpiringRoE()
+	sc.logSurfaceDeltaSummary()
+}
+
+// logSurfaceDeltaSummary emits an hourly read-only delta log line whenever new
+// findings or KEV-flagged findings appear (never expands scope or probes targets).
+func (sc *Scheduler) logSurfaceDeltaSummary() {
+	if last := sc.mustState("surface_delta_last"); last != "" {
+		if ts, err := time.Parse(time.RFC3339, last); err == nil && time.Since(ts) < time.Hour {
+			return
+		}
+	}
+	var total, kev int64
+	_ = sc.pg.QueryRow(`SELECT count(*) FROM findings`).Scan(&total)
+	_ = sc.pg.QueryRow(`SELECT count(*) FROM findings WHERE is_kev = true`).Scan(&kev)
+	prevRaw := sc.mustState("surface_delta_counts")
+	cur := fmt.Sprintf("%d:%d", total, kev)
+	_ = sc.pg.SetSchedState("surface_delta_last", time.Now().UTC().Format(time.RFC3339))
+	if prevRaw != "" && prevRaw != cur {
+		log.Printf("[drift] surface/finding delta detected: previous=%s current=%s (total:kev)", prevRaw, cur)
+	}
+	_ = sc.pg.SetSchedState("surface_delta_counts", cur)
 }
 
 // warnExpiringRoE logs a periodic warning once per task per hour if an active
