@@ -149,6 +149,9 @@ Save in `nano` with **`Ctrl+O` → `Enter` → `Ctrl+X`**.
 > | `ARTEX_UNTRUSTED_BOUNDARY` | `1` | Frames external tool output as untrusted data |
 > | `ARTEX_REDACT_SECRETS` | `1` | Masks keys, tokens, cookies, and JWTs in reports/notifications |
 > | `ARTEX_CVE_INTEL_ONLINE` | `1` | Enables cached live CVE feeds (`0` = offline cache/import only) |
+> | `REQUIRE_TOOL_SHA256` | `1` | Fail-closed dual-arch SHA-256 verification against `deploy/tool-pins.env` |
+> | `ARTEX_KB_AUTOSEED` | `1` | Auto-seeds the 12 curated knowledge packs into `kb_documents` on startup |
+> | `ARTEX_AUTO_CHAIN_SEVERITIES` | `critical,high` | Confirmed severities auto-chained into Wave 6 (`is_kev=true` always included; `off` disables) |
 
 ---
 
@@ -180,7 +183,9 @@ Optional flags:
 
 Expected result:
 - **6 healthy containers** (`artex-postgres`, `artex`, `artex-playwright-mcp`, `scopesentry-mongodb`, `scopesentry-redis`, `scope-sentry`)
-- **42 skills** loaded in `/app/skills`
+- **47 host / 46 mounted skills** loaded in `/app/skills` (`skills/edr-bypass-re` quarantined)
+- **15 hardening policy packs** in `/app/policies/hardening` + **12 curated KB packs** (`ARTEX_KB_AUTOSEED=1`)
+- **8 built-in playbooks** (incl. `authorized_lifecycle_v2` & `cve_vuln_intel_lifecycle`)
 - **17 Swarm specialist agents** seeded in PostgreSQL (including `cve_intel_worker` & `remediation_worker`)
 
 > **Notes:**
@@ -207,7 +212,9 @@ Expected result:
    - **CVE Intel** (http://127.0.0.1:8787/function/cve-intel): click **Sync KEV** and **Refresh EPSS** (or **Import JSON** if offline).
    - **SBOM** (http://127.0.0.1:8787/function/sbom): upload CycloneDX/SPDX JSON, run **Scan OSV.dev**, compare snapshots with **Diff Latest 2**.
    - **Dashboard** (http://127.0.0.1:8787/dashboard): check the **Autumn Vulnerability Posture** panel.
-   - **New Task Playbook**: select **`cve_vuln_intel_lifecycle`**, then click **Final CVE Report** (`cve_final`) inside the task **Reports** tab.
+   - **New Task Playbooks**:
+     - **`authorized_lifecycle_v2`**: 6-phase authorized lifecycle with structured `rationale`, `fallback`, `assumptions`, `risk_gate` (`read_only` | `requires_approval`), opt-in `strict_wave_gates`, Wave 6 auto-chaining, and `likelihood × impact` exposure paths in **Surface** & **Reports**.
+     - **`cve_vuln_intel_lifecycle`**: Full 01–100 CVE discovery & remediation workflow, then click **Final CVE Report** (`cve_final`) inside the task **Reports** tab.
 
 ---
 
@@ -223,6 +230,11 @@ Preserves all existing passwords, API keys, and custom edits while appending onl
 
 ### Fast local rebuild after editing Go or UI code (when `.docker-staging/` exists)
 ```bash
+# Go backend only (reuses existing server/webui/dist):
+./scripts/stage-tools.sh --binary-only
+./scripts/install.sh --staged
+
+# Go backend + Next.js static UI:
 ARTEX_SKIP_NPM_CI=1 ./scripts/stage-tools.sh --with-frontend --binary-only
 ./scripts/install.sh --staged
 ```
@@ -240,6 +252,6 @@ Run the wipe commands in [full-clean.md](full-clean.md), then run **Step 3**:
 - **Preview every install command without building**: `./scripts/install.sh --dry-run`.
 
 ### Related Guides
-- [Docker-Run.md](Docker-Run.md) — daily start, health check, logs, and stop
+- [Docker-Run.md](Docker-Run.md) — daily start, health check, logs, rebuild, and stop
 - [full-clean.md](full-clean.md) — clean wipe, verify clean, and cache prune
-- [Prompt.md](Prompt.md) — Wave 0–6 Swarm engagement prompt
+- [README.md — Swarm, playbooks & reporting](README.md#swarm-playbooks--reporting) — 8 built-in playbooks incl. `authorized_lifecycle_v2` (`GET /api/playbooks`)

@@ -71,8 +71,21 @@ verify_sha() {
 
 fetch_file() {
   local url="$1" out="$2" expected="$3"
-  curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 20 --max-time 300 "$url" -o "$out"
-  verify_sha "$out" "$expected"
+  local attempt max_attempts=5
+  for (( attempt=1; attempt<=max_attempts; attempt++ )); do
+    if curl -fsSL --http1.1 -C - --connect-timeout 30 --speed-time 60 --speed-limit 1024 \
+         --retry 3 --retry-delay 3 "$url" -o "$out"; then
+      if verify_sha "$out" "$expected"; then
+        return 0
+      fi
+      rm -f "$out"
+      return 1
+    fi
+    echo "WARN: fetch attempt ${attempt}/${max_attempts} failed for ${url}; retrying..." >&2
+    sleep $((attempt * 3))
+  done
+  echo "ERROR: failed to download ${url} after ${max_attempts} attempts" >&2
+  return 1
 }
 
 extract_bin() {
