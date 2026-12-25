@@ -176,6 +176,36 @@ var builtinPlaybooks = []PlaybookPreset{
 			"78-100: SBOM, multi-ecosystem analysis, dashboard & Final CVE Assessment Report (cve_final)",
 		},
 	},
+	{
+		Key:             "authorized_lifecycle_v2",
+		Name:            "Authorized 6-Phase Lifecycle v2 (Proof, Exposure Paths & Remediation)",
+		Standard:        "PTES + OWASP WSTG v4.2 + NIST SP 800-115 + CVSS v4.0 + EPSS/KEV",
+		Description:     "Structured 6-phase authorized assessment lifecycle with mandatory rationale, non-destructive fallback, explicit safe assumptions, risk_gate controls, SHA-256 proof grading, read-only likelihood × impact exposure-path modeling, and immutable remediation reporting.",
+		RecommendedRoE:  "standard",
+		SpecialistRoles: []string{
+			"osint_scope_worker", "recon_worker", "service_worker", "cloud_worker", "iac_k8s_worker",
+			"webapp_worker", "cms_worker", "auth_sso_worker", "realtime_api_worker", "browser_worker",
+			"nuclei_worker", "secrets_worker", "sast_worker", "cve_intel_worker", "verifier_worker",
+			"purple_team_worker", "remediation_worker",
+		},
+		Skills: []string{
+			"red-team-planner", "bbot-recon", "dns-audit", "network-service-recon", "web-tls-headers",
+			"cors-csp-audit", "waf-cdn-hygiene", "web-content-discovery", "api-recon", "api-security",
+			"auth-oauth-sso-audit", "cms-framework-audit", "nuclei-scan", "secrets-hygiene",
+			"supply-chain-sbom", "cve-intelligence", "cvss-epss-scoring", "vulnerability-correlation",
+			"finding-evidence", "purple-team-validation", "remediation-tracking", "executive-reporting",
+		},
+		GoalTemplate: "Execute the authorized, non-destructive 6-phase lifecycle (Recon -> Enumeration -> Vulnerability & CVE Analysis -> Non-Destructive Verification -> Read-Only Exposure-Path Ranking -> Evidence-Backed Reporting) for {target}. Populate rationale, fallback, assumptions, and risk_gate on every intent; pause for approval on requires_approval actions; prioritize choke-point remediation by likelihood × impact.",
+		Constraints:  "Strictly within authorized scope and task_roe; zero exploit payload execution, zero lateral movement, zero credential reuse or pivoting; mandatory secret redaction (ARTEX_REDACT_SECRETS=1); reject destructive_blocked intents.",
+		CoverageChecklist: []string{
+			"Phase 1 (W0-W1): Preflight, RoE, seeded hypotheses, passive OSINT, DNS & tech fingerprinting",
+			"Phase 2 (W2-W3): Rate-limited service, edge, web, API & auth surface mapping",
+			"Phase 3 (W4): Safe nuclei/SAST/SBOM/secrets + NVD/CVE.org/KEV/OSV/GHSA/EPSS correlation",
+			"Phase 4 (W5): Non-destructive verifier_worker proof confirmation (risk_gate + SHA-256 hash)",
+			"Phase 5 (W6): Read-only likelihood × impact exposure-path & choke-point ranking (no live chaining)",
+			"Phase 6 (W6): Immutable report snapshot (MD/HTML/SARIF/JSON) with assumptions & fallback log",
+		},
+	},
 }
 
 func (s *Server) listPlaybooks(w http.ResponseWriter, r *http.Request) {

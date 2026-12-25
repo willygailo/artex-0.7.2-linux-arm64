@@ -108,17 +108,26 @@ func normalizeErrSig(text string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-func pivotHintForError(toolName, lowerText string, count int) string {
-	advice := "Stop repeating this identical failing call. Record a negative fact if appropriate, verify assumptions, or pivot to a different tool/approach."
+// StructuredFallbackAdvice maps common tool/network failure signatures to a
+// deterministic category and strictly non-destructive fallback recommendation.
+func StructuredFallbackAdvice(toolName, lowerText string) (category, fallback string) {
 	switch {
 	case strings.Contains(lowerText, "command not found") || strings.Contains(lowerText, "no such file or directory"):
-		advice = "Binary/path missing in this container. Run `artex-toolcheck` or pivot to an installed alternative (e.g., subfinder/dig instead of bbot, curl/httpx for HTTP checks)."
+		return "missing_binary", "Binary/path missing in this container. Run `artex-toolcheck` or pivot to an installed alternative (e.g., subfinder/dig instead of bbot, curl/httpx for HTTP checks, naabu/nmap -sT for port inventory, ripgrep/gitleaks for secret scanning)."
 	case strings.Contains(lowerText, "429") || strings.Contains(lowerText, "too many requests") || strings.Contains(lowerText, "rate limit"):
-		advice = "Target is rate-limiting requests (429). Reduce concurrency/rate, back off, or pivot to passive DNS/OSINT discovery."
+		return "rate_limited", "Target is rate-limiting requests (429). Reduce concurrency/rate, back off, or pivot to passive DNS/OSINT discovery and offline CVE advisory correlation."
 	case strings.Contains(lowerText, "403") || strings.Contains(lowerText, "cloudflare") || strings.Contains(lowerText, "waf"):
-		advice = "Target may be WAF/CDN-blocked (403). Avoid repeating identical payloads; pivot to passive recon, TLS/header baseline, or authorized `origin-ip-reveal` checks."
+		return "waf_blocked", "Target may be WAF/CDN-blocked (403). Avoid repeating identical requests; pivot to passive recon, TLS/header baseline, or authorized `origin-ip-reveal` checks."
+	case strings.Contains(lowerText, "timed out") || strings.Contains(lowerText, "timeout") || strings.Contains(lowerText, "deadline exceeded") || strings.Contains(lowerText, "connection refused"):
+		return "unreachable", "Target or port timed out/refused. Record a structured negative fact (confidence=observed) and pivot to the intent's declared non-destructive fallback (e.g., passive DNS, TLS/service baseline, or SBOM/config review)."
+	default:
+		return "generic", "Stop repeating this identical failing call. Record a negative fact with the fallback attempted, verify assumptions, or pivot to a different read-only tool/approach."
 	}
-	return fmt.Sprintf("\n\n[ARTEX LOOP GUARD] Tool %q failed with the same error %d times in a row. %s", toolName, count, advice)
+}
+
+func pivotHintForError(toolName, lowerText string, count int) string {
+	category, advice := StructuredFallbackAdvice(toolName, lowerText)
+	return fmt.Sprintf("\n\n[ARTEX LOOP GUARD category=%s] Tool %q failed with the same error %d times in a row. %s", category, toolName, count, advice)
 }
 
 // failLoopTracker tracks consecutive identical error signatures and repeated

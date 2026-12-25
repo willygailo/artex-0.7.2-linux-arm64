@@ -94,6 +94,52 @@ pre{background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:10px 1
 	}
 	b.WriteString(`</tbody></table>`)
 
+	if len(meta.ExposurePaths) > 0 {
+		b.WriteString(`<h2>Theoretical Exposure Paths (Ranked by Likelihood &times; Impact)</h2><p class="meta">Read-only graph modeling over observed layers and findings (zero live lateral movement or exploit chaining).</p>`)
+		b.WriteString(`<table><thead><tr><th>Asset Group</th><th>Layers</th><th>L</th><th>I</th><th>Risk (L&times;I)</th><th>KEV</th><th>Choke Point</th><th>Remediation</th></tr></thead><tbody>`)
+		for _, p := range meta.ExposurePaths {
+			kev := "No"
+			if p.HasKEV {
+				kev = "YES"
+			}
+			fmt.Fprintf(&b, `<tr><td>%s</td><td>%s</td><td>%.1f</td><td>%.1f</td><td><strong>%d</strong></td><td>%s</td><td>%s</td><td>%s</td></tr>`,
+				html.EscapeString(guard.RedactSecrets(p.GroupKey)),
+				html.EscapeString(strings.Join(p.Layers, " → ")),
+				p.LikelihoodScore, p.ImpactScore, p.RiskScore, kev,
+				html.EscapeString(p.ChokePoint),
+				html.EscapeString(guard.RedactSecrets(p.Remediation)))
+		}
+		b.WriteString(`</tbody></table>`)
+	}
+	if len(meta.TopFixes) > 0 {
+		b.WriteString(`<h3>Top Choke-Point Remediation Actions</h3><table><thead><tr><th>Layer</th><th>Priority</th><th>Paths</th><th>Risk Reduced</th><th>Action</th></tr></thead><tbody>`)
+		for _, fx := range meta.TopFixes {
+			fmt.Fprintf(&b, `<tr><td><strong>%s</strong></td><td>%s</td><td>%d</td><td>%d</td><td>%s</td></tr>`,
+				html.EscapeString(fx.Layer),
+				html.EscapeString(strings.ToUpper(fx.Priority)),
+				fx.PathsImpact, fx.RiskReduced,
+				html.EscapeString(guard.RedactSecrets(fx.Action)))
+		}
+		b.WriteString(`</tbody></table>`)
+	}
+	if len(meta.Assumptions) > 0 || len(meta.Fallbacks) > 0 {
+		b.WriteString(`<h2>Assessment Assumptions &amp; Fallback Log</h2>`)
+		if len(meta.Assumptions) > 0 {
+			b.WriteString(`<h3>Explicit Assumptions</h3><ul>`)
+			for _, a := range meta.Assumptions {
+				fmt.Fprintf(&b, `<li>%s</li>`, html.EscapeString(guard.RedactSecrets(strings.TrimSpace(a))))
+			}
+			b.WriteString(`</ul>`)
+		}
+		if len(meta.Fallbacks) > 0 {
+			b.WriteString(`<h3>Non-Destructive Fallbacks Declared / Taken</h3><ul>`)
+			for _, fb := range meta.Fallbacks {
+				fmt.Fprintf(&b, `<li>%s</li>`, html.EscapeString(guard.RedactSecrets(strings.TrimSpace(fb))))
+			}
+			b.WriteString(`</ul>`)
+		}
+	}
+
 	b.WriteString(`<h2>Verified Findings (Proof-Backed)</h2>`)
 	if len(verified) == 0 {
 		b.WriteString(`<p><em>No proof-backed confirmed findings in this snapshot.</em></p>`)

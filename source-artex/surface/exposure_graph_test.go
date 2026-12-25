@@ -1,6 +1,8 @@
 package surface
 
 import (
+	"math"
+	"strings"
 	"testing"
 
 	"github.com/Autumn-27/artex/db"
@@ -63,5 +65,55 @@ func TestBuildExposurePathsAndTopFixes(t *testing.T) {
 	}
 	if !paths[0].HasKEV || paths[0].RiskScore == 0 {
 		t.Fatalf("expected KEV-weighted risk score, got %+v", paths[0])
+	}
+	wantScore := int(math.Round(paths[0].LikelihoodScore * paths[0].ImpactScore))
+	if wantScore > 100 {
+		wantScore = 100
+	}
+	if paths[0].RiskScore != wantScore {
+		t.Fatalf("expected RiskScore=%d (round(L=%.1f * I=%.1f)), got %d",
+			wantScore, paths[0].LikelihoodScore, paths[0].ImpactScore, paths[0].RiskScore)
+	}
+	if len(paths[0].LikelihoodDrivers) == 0 || len(paths[0].ImpactDrivers) == 0 || !strings.Contains(paths[0].ChainNarrative, "Theoretical read-only path") {
+		t.Fatalf("expected drivers and read-only narrative, got %+v", paths[0])
+	}
+	if fixes[0].RiskReduced <= 0 {
+		t.Fatalf("expected positive RiskReduced on top choke-point fix, got %+v", fixes[0])
+	}
+}
+
+func TestBuildExposurePathsProofAndEPSSWeighting(t *testing.T) {
+	p443, p5432 := 443, 5432
+	assets := []*db.Asset{
+		{ID: 1, Type: "subdomain", RootDomain: "weak.example", IP: "203.0.113.10", Port: &p443},
+		{ID: 2, Type: "service", RootDomain: "weak.example", IP: "203.0.113.20", Port: &p5432, ServiceName: "postgresql"},
+		{ID: 3, Type: "endpoint", RootDomain: "weak.example", IP: "203.0.113.10"},
+		{ID: 4, Type: "subdomain", RootDomain: "strong.example", IP: "198.51.100.10", Port: &p443},
+		{ID: 5, Type: "service", RootDomain: "strong.example", IP: "198.51.100.20", Port: &p5432, ServiceName: "postgresql"},
+		{ID: 6, Type: "endpoint", RootDomain: "strong.example", IP: "198.51.100.10"},
+	}
+	weakFinding := &db.DBFinding{
+		ID: 1, Name: "Weak Lead", VulnClass: "cve", Severity: "high",
+		EPSSScore: 0.05, VerificationState: "unverified",
+	}
+	strongFinding := &db.DBFinding{
+		ID: 2, Name: "Confirmed Strong KEV", VulnClass: "cve", Severity: "high",
+		EPSSScore: 0.85, IsKEV: true, VerificationState: "confirmed",
+		PoCCommand: "curl -sI https://strong.example", PoCObserved: "HTTP/1.1 200 OK; Server: vulnerable-version-1.0",
+	}
+	weakGroups, _ := BuildAssetGroups(assets[:3], []*db.DBFinding{weakFinding})
+	strongGroups, _ := BuildAssetGroups(assets[3:], []*db.DBFinding{strongFinding})
+	weakPaths, _ := BuildExposurePaths(weakGroups, []*db.DBFinding{weakFinding})
+	strongPaths, _ := BuildExposurePaths(strongGroups, []*db.DBFinding{strongFinding})
+	if len(weakPaths) == 0 || len(strongPaths) == 0 {
+		t.Fatalf("expected paths for both groups")
+	}
+	if strongPaths[0].LikelihoodScore <= weakPaths[0].LikelihoodScore {
+		t.Fatalf("expected strong KEV/EPSS likelihood > weak likelihood, got strong=%.1f weak=%.1f",
+			strongPaths[0].LikelihoodScore, weakPaths[0].LikelihoodScore)
+	}
+	if strongPaths[0].RiskScore <= weakPaths[0].RiskScore {
+		t.Fatalf("expected strong risk > weak risk, got strong=%d weak=%d",
+			strongPaths[0].RiskScore, weakPaths[0].RiskScore)
 	}
 }

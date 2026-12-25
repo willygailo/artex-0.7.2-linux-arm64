@@ -91,8 +91,13 @@ func TestHardenedTool_FailLoopGuard(t *testing.T) {
 		t.Fatalf("call 3 err: %v", err)
 	}
 	flat := res.Flatten()
-	if !strings.Contains(flat, "[ARTEX LOOP GUARD]") || !strings.Contains(flat, "subfinder/dig") {
+	if !strings.Contains(flat, "[ARTEX LOOP GUARD category=missing_binary]") || !strings.Contains(flat, "subfinder/dig") {
 		t.Fatalf("expected loop guard command-not-found pivot hint, got: %q", flat)
+	}
+
+	cat, advice := StructuredFallbackAdvice("Bash", "dial tcp 192.0.2.1:443: i/o timeout")
+	if cat != "unreachable" || !strings.Contains(advice, "negative fact") {
+		t.Fatalf("unexpected unreachable fallback: cat=%q advice=%q", cat, advice)
 	}
 
 	// Success resets the streak.

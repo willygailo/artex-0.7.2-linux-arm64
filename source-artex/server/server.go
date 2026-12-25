@@ -1575,10 +1575,11 @@ type createTaskReq struct {
 	// InterceptRules 任务级资产拦截/允许规则(创建时录入,存 task_intercept_rules,不进全局表)。
 	InterceptRules []taskInterceptRuleReq `json:"intercept_rules,omitempty"`
 	// Optional preflight intake metadata (never bypasses RoE/intercept rules).
-	PlaybookKey    string       `json:"playbook_key,omitempty"`
-	TargetInput    string       `json:"target_input,omitempty"`
-	ConfirmedScope bool         `json:"confirmed_scope,omitempty"`
-	RoE            *inlineRoEReq `json:"roe,omitempty"`
+	PlaybookKey     string        `json:"playbook_key,omitempty"`
+	TargetInput     string        `json:"target_input,omitempty"`
+	ConfirmedScope  bool          `json:"confirmed_scope,omitempty"`
+	StrictWaveGates bool          `json:"strict_wave_gates,omitempty"`
+	RoE             *inlineRoEReq `json:"roe,omitempty"`
 }
 
 type inlineRoEReq struct {
@@ -1676,9 +1677,11 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 			ExpiresAt: exp,
 		}
 	}
+	var pf *PreflightResponse
 	if strings.TrimSpace(req.TargetInput) != "" && s.m != nil && s.m.assets != nil {
 		rules, _ := s.m.assets.ListAssetInterceptRules()
-		pf := evaluatePreflight(req.TargetInput, req.PlaybookKey, rules)
+		res := evaluatePreflight(req.TargetInput, req.PlaybookKey, rules)
+		pf = &res
 		if pf.HasInvalidTargets {
 			writeErr(w, 400, "target_input contains invalid target(s); run preflight and fix before creating the task")
 			return
@@ -1714,6 +1717,12 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 				log.Printf("[task] failed to persist initial RoE for task #%s: %v", t.ID, rerr)
 			}
 		}
+	}
+	if req.StrictWaveGates && s.engine != nil {
+		s.engine.SetStrictWaveGates(t.ID, true)
+	}
+	if pf != nil {
+		s.persistPreflightArtifacts(r.Context(), t, pf)
 	}
 	log.Printf("[task] Created task #%s «%s» Goal: %s", t.ID, req.Description, req.Goal)
 	// 共享的建后流程(seed + 种子意图 + 后台目标分解 + engine.Run),与 spawn_task 复用同一段。

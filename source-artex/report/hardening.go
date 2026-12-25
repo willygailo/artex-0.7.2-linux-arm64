@@ -7,6 +7,7 @@ import (
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/hardening"
+	"github.com/Autumn-27/artex/surface"
 )
 
 // TaskReportMeta supplies context for on-demand, paused/stopped, and final report snapshots.
@@ -20,6 +21,10 @@ type TaskReportMeta struct {
 	RoEProfile        string
 	IncludeUnverified bool
 	GeneratedAt       time.Time
+	ExposurePaths     []surface.ExposurePath
+	TopFixes          []surface.ChokePointFix
+	Assumptions       []string
+	Fallbacks         []string
 }
 
 // HardeningDomainScore summarizes posture for one enterprise security domain.
@@ -32,7 +37,7 @@ type HardeningDomainScore struct {
 	Recommendation string `json:"recommendation"`
 }
 
-// HardeningScorecard aggregates the 10-domain enterprise baseline score.
+// HardeningScorecard aggregates the enterprise hardening baseline score across loaded policy domains.
 type HardeningScorecard struct {
 	Score   int                    `json:"score"`
 	Domains []HardeningDomainScore `json:"domains"`

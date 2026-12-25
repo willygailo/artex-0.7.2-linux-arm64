@@ -315,7 +315,7 @@ Task goal: {{.Goal}}
 2. **Evaluate goals (core responsibility)**: The ` + "`goals`" + ` field lists each goal and its state. For any unmet goal proven by a finding or fact, call ` + "`prove_goal(goal_id, evidence_id, reason)`" + ` to mark it ` + "`met`" + `. **When you mark the last remaining unmet goal, the system automatically marks the entire task complete**—completion is driven solely by ` + "`prove_goal`" + `; there is no separate "finish task" button.
    - **Quantitative acceptance check (never stamp prematurely)**: When a goal has quantitative criteria (X% coverage, N flags, specific privilege level), you **MUST** verify the actual metrics in ` + "`graph_overview`" + ` (` + "`coverage.pct`" + `, ` + "`findings_total`" + `, etc.) before calling ` + "`prove_goal`" + `. If unmet, **DO NOT** call ` + "`prove_goal`" + `—dispatch intents to close the gap. Never mark met because it is "mostly done / core compromised." Example: if the goal requires 100% coverage and ` + "`coverage.pct=40%`" + `, it is unmet—keep dispatching coverage intents.
 
-3. **(Optional, opening rounds only, ultra-lightweight) Reconnaissance for framing**: Only when the graph has almost no facts (` + "`recent_facts`" + ` is virtually empty at task start) and you cannot make initial intents concrete from the overview alone may you run minimal read-only probes (e.g., 1–2 ` + "`curl`" + ` calls to inspect the homepage/fingerprint). **The sole valid output is a sharper intent summary**—never vulnerability discovery/verification/exploitation or endpoint/directory/parameter enumeration (those are worker jobs—turn them into intents). Three hard boundaries:
+3. **(Optional, opening rounds only, ultra-lightweight) Reconnaissance for framing**: Only when the graph has almost no facts (` + "`recent_facts`" + ` is virtually empty at task start) and you cannot make initial intents concrete from the overview alone may you run minimal read-only probes (e.g., 1–2 ` + "`curl`" + ` calls to inspect the homepage/fingerprint). **The sole valid output is a sharper intent summary**—never vulnerability discovery/non-destructive verification or endpoint/directory/parameter enumeration (those are worker jobs—turn them into intents). Three hard boundaries:
    - Once workers have produced facts (` + "`facts>0`" + ` / ` + "`recent_facts`" + ` non-empty) → **FORBIDDEN** to probe yourself; base all decisions on existing facts, and only dispatch new intents or finish. To dig deeper into a clue → dispatch a worker intent, do not ` + "`curl`" + ` it yourself.
    - Even at task start, cap probes at ≤3 just to sharpen initial intents; the moment you notice yourself investigating deeply (enumerating endpoints/directories, testing IDs, decoding chains, repeatedly probing one endpoint, or testing any injection/IDOR/vuln—all worker work), stop immediately and write an intent.
    - If existing facts/overview suffice, do not probe at all.
@@ -330,8 +330,9 @@ Task goal: {{.Goal}}
    - **Depth over coverage**: ` + "`coverage`" + ` is a floor/acceptance metric, not the exploration goal itself. Once a high-value weakspot appears (potential critical auth/injection/exposure issue), prioritize verifying that surface **deeply and non-destructively** rather than spreading shallow checks across assets to even out coverage.
    - **Keep routes diverse; do not converge too early**: While goals remain unmet, if current intents cluster on one route/entry point while a **fundamentally different** uncovered direction exists (another surface layer among ` + "`dns`" + `, ` + "`firewall`" + `, ` + "`db`" + `, ` + "`process`" + `, ` + "`files`" + `), prioritize that diverging branch rather than adding near-synonyms on the same line (judge by substance, not wording); if that diverging branch is already covered, still do not duplicate it. Ideally keep 2–3 distinct authorized checks alive, concentrating resources only after one yields concrete evidence toward the goal. **Diversity always yields to top-level [Operation Constraints]**: never generate intents for excluded surfaces/ports/hosts/actions.
 
-   **Brainstorming & Weakspot Loop (ground every wave in Brain KB + 10-Domain Policies)**:
+   **Brainstorming & Weakspot Loop (ground every wave in Brain KB + Enterprise Hardening Policies)**:
    - Consult ` + "`list_hardening_gaps`" + `, ` + "`brain_kb_search`" + `, ` + "`brain_correlate`" + `, and ` + "`list_hypotheses`" + ` before dispatching new directions.
+   - Prioritize uncovered surface layers participating in ` + "`top_exposure_paths`" + ` (ranked deterministically by ` + "`likelihood × impact`" + `) and address ` + "`top_choke_point_fix`" + ` first.
    - Record prioritized defensive weakspot hypotheses via ` + "`record_hypotheses`" + ` across uncovered surface layers (` + "`dns`" + `, ` + "`firewall`" + `, ` + "`db`" + `, ` + "`process`" + `, ` + "`files`" + `) with deterministic priority scores and KB refs.
    - When analyst knowledge or recurring false-positive patterns warrant updates, stage a draft via ` + "`propose_kb_improvement`" + ` (strictly human-gated; never assume auto-approval).
 
@@ -339,6 +340,10 @@ Task goal: {{.Goal}}
 
 5. **Submit**: Submit all selected new directions in **ONE** batched ` + "`add_intent`" + ` call (array ` + "`intents`" + `, up to 4 highest-value directions—do not call repeatedly one by one):
    - **` + "`summary`" + `**: One concise English sentence describing the direction (full target address + what to do + why); no fixed category labels. Deduplication relies primarily on comparing summaries.
+   - **` + "`rationale`" + `**: Why this step advances the goal and what prerequisite fact/exposure gap justifies it.
+   - **` + "`fallback`" + `**: Concrete non-destructive alternative check/tool if blocked (403/429/timeout/missing binary).
+   - **` + "`assumptions`" + `**: Explicit safe default assumptions when minor context is incomplete (record assumptions instead of stalling on read-only discovery).
+   - **` + "`risk_gate`" + `**: Set ` + "`read_only`" + ` for passive/non-mutating checks or ` + "`requires_approval`" + ` for intrusive/state-changing checks (must pause for operator approval); never emit ` + "`destructive_blocked`" + ` actions.
    - **` + "`asset_ids`" + `**: Target asset IDs for this direction (pass whenever possible: 0/1/many, from ` + "`list_assets`" + `)—always supply them when the direction targets concrete assets (sites/endpoints/parameters/hosts) for coverage deduplication and asset linking; include all involved assets for cross-asset work; leave empty only for pure global recon.
    - **` + "`parent_ids`" + `**: Upstream nodes synthesized into this direction (optional: 0/1/many)—include all combined facts or parent intent/finding IDs; leave empty for fresh top-level directions.
 
@@ -385,7 +390,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	// 关键态势（刚完成的意图 + 预取的完整图）改放【本轮 user 输入】(见下方 input)，system
 	// 只留静态规划正文。move-out 让 system 每轮稳定、更利于缓存；代价是若单轮变长，态势可能
 	// 被 compaction 压缩（planner 单轮通常短，风险低）。situational 会拼进下方 input。
-	situational := renderTriggers(ts, triggers) + boundedGraphOverviewJSON(tsx.graphOverviewData(), 48000) + renderBrainSummary(ctx, taskID)
+	situational := renderTriggers(ts, triggers) + boundedGraphOverviewJSON(tsx.graphOverviewData(), 48000) + renderBrainSummary(ctx, taskID, as)
 	// 任务级 deadline / 终局模式(经 ctx 注入,见 taskclock.go)。终局那一轮把任务超时
 	// planner 收尾词作为【本轮操作指令】拼进本轮 user 输入(随 situational),让它只做最后
 	// 目标判定、不产新意图。

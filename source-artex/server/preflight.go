@@ -1,14 +1,20 @@
 package server
 
 import (
+	"context"
+	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/brain"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/surface"
 )
 
@@ -49,6 +55,8 @@ type PreflightResponse struct {
 	DraftWavePlan           []PreflightWaveStep     `json:"draft_wave_plan,omitempty"`
 	InitialHypotheses       []string                `json:"initial_hypotheses,omitempty"`
 	ApprovalGates           []string                `json:"approval_gates,omitempty"`
+	Assumptions             []string                `json:"assumptions,omitempty"`
+	FallbackDefaults        []string                `json:"fallback_defaults,omitempty"`
 }
 
 func splitTargetTokens(raw string) []string {
@@ -260,7 +268,40 @@ func evaluatePreflight(rawTarget, requestedPlaybook string, globalRules []db.Ass
 		"New subdomains/subnets outside initial ScopeGuard allowlist remain third_party_intel until approved",
 		"Secrets stay redacted offline (ARTEX_REDACT_SECRETS=1); zero credential brute-force or lateral movement",
 	}
+	resp.Assumptions = buildDefaultAssumptions(resp.Targets)
+	resp.FallbackDefaults = []string{
+		"Missing binary (command not found) -> run artex-toolcheck and pivot to installed alternative (subfinder/dig, curl/httpx, naabu/nmap -sT, ripgrep/gitleaks)",
+		"Rate limit (HTTP 429) -> reduce concurrency, back off, and pivot to passive DNS/OSINT or offline CVE correlation",
+		"WAF/CDN block (HTTP 403) -> stop repeating identical requests; pivot to TLS/header/DNS baseline and authorized origin review",
+		"Timeout/refused -> record structured negative fact (confidence=observed) and execute the intent's declared read-only fallback",
+	}
 	return resp
+}
+
+func buildDefaultAssumptions(targets []PreflightTargetResult) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(s string) {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	add("Authorized non-destructive assessment strictly inside operator-confirmed scope; no exploit payload execution or lateral movement.")
+	add("Conservative rate pacing applied unless operator explicitly approves a different task_roe profile.")
+	for _, t := range targets {
+		switch t.Kind {
+		case "url":
+			if !strings.Contains(strings.TrimPrefix(strings.TrimPrefix(t.Normalized, "https://"), "http://"), ":") {
+				add("Default scheme port assumed (80 for http, 443 for https) when URL omits an explicit port.")
+			}
+		case "domain":
+			add("Subdomain discovery stays anchored to the authorized apex domain; external CNAME targets remain third_party_intel.")
+		case "ip", "cidr":
+			add("Unprivileged TCP connect discovery (-sT -sV) assumed over raw SYN scans inside restricted container runtimes.")
+		}
+	}
+	return out
 }
 
 func buildDraftWavePlan(targets []PreflightTargetResult) []PreflightWaveStep {
@@ -319,6 +360,93 @@ func buildInitialHypotheses(targets []PreflightTargetResult) []string {
 		}
 	}
 	return out
+}
+
+func parsePreflightHypothesis(raw string) (layer, title string) {
+	s := strings.TrimSpace(guard.RedactSecrets(raw))
+	layer = surface.LayerProcess
+	title = s
+	if strings.HasPrefix(s, "[") {
+		if idx := strings.Index(s, "]"); idx > 1 {
+			cand := strings.TrimSpace(s[1:idx])
+			if norm, ok := brain.NormalizeSurfaceLayer(cand); ok {
+				layer = norm
+				title = strings.TrimSpace(s[idx+1:])
+			}
+		}
+	}
+	return layer, title
+}
+
+// persistPreflightArtifacts seeds preflight hypotheses (deduplicated) into
+// planning_hypotheses and records the draft wave plan, approval gates, default
+// assumptions, and fallback rules as an initial exploration fact node.
+func (s *Server) persistPreflightArtifacts(ctx context.Context, t *Task, pf *PreflightResponse) {
+	if s == nil || t == nil || pf == nil {
+		return
+	}
+	if s.m != nil && s.m.pg != nil && len(pf.InitialHypotheses) > 0 {
+		if tid, err := strconv.ParseInt(t.ID, 10, 64); err == nil && tid > 0 {
+			store := brain.NewStore(s.m.pg)
+			existing, _ := store.ListHypotheses(ctx, tid, "", 200)
+			seen := make(map[string]bool, len(existing))
+			for _, h := range existing {
+				seen[strings.ToLower(h.SurfaceLayer+"|"+strings.TrimSpace(h.Title))] = true
+			}
+			for _, raw := range pf.InitialHypotheses {
+				layer, title := parsePreflightHypothesis(raw)
+				if title == "" {
+					continue
+				}
+				key := strings.ToLower(layer + "|" + title)
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				score := brain.ScoreHypothesisPriority(layer, "external", "medium", false, 0, "inferred", "")
+				if _, cerr := store.CreateHypothesis(ctx, brain.Hypothesis{
+					TaskID:        tid,
+					Title:         title,
+					SurfaceLayer:  layer,
+					WeakspotClass: "preflight_baseline",
+					Rationale:     "Seeded automatically from Smart Target Drop preflight analysis.",
+					PriorityScore: score,
+					Confidence:    "inferred",
+					Status:        "brainstormed",
+					CreatedBy:     "preflight",
+				}); cerr != nil {
+					log.Printf("[preflight] failed to seed hypothesis for task #%s: %v", t.ID, cerr)
+				}
+			}
+		}
+	}
+	if t.Store != nil {
+		redactedAssumptions := make([]string, 0, len(pf.Assumptions))
+		for _, a := range pf.Assumptions {
+			if clean := strings.TrimSpace(guard.RedactSecrets(a)); clean != "" {
+				redactedAssumptions = append(redactedAssumptions, clean)
+			}
+		}
+		redactedFallbacks := make([]string, 0, len(pf.FallbackDefaults))
+		for _, fb := range pf.FallbackDefaults {
+			if clean := strings.TrimSpace(guard.RedactSecrets(fb)); clean != "" {
+				redactedFallbacks = append(redactedFallbacks, clean)
+			}
+		}
+		payload := map[string]any{
+			"summary": fmt.Sprintf("Preflight bootstrap: playbook=%s, %d wave(s), %d initial hypothesis/es, %d approval gate(s), %d default assumption(s).",
+				pf.RecommendedPlaybook, len(pf.DraftWavePlan), len(pf.InitialHypotheses), len(pf.ApprovalGates), len(redactedAssumptions)),
+			"source":            "preflight",
+			"playbook":          pf.RecommendedPlaybook,
+			"draft_wave_plan":   pf.DraftWavePlan,
+			"approval_gates":    pf.ApprovalGates,
+			"assumptions":       redactedAssumptions,
+			"fallback_defaults": redactedFallbacks,
+		}
+		if _, ferr := t.Store.AddNode("fact", payload, 0, "observed", "preflight", nil); ferr != nil {
+			log.Printf("[preflight] failed to persist preflight bootstrap fact for task #%s: %v", t.ID, ferr)
+		}
+	}
 }
 
 func (s *Server) taskPreflight(w http.ResponseWriter, r *http.Request) {

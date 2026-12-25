@@ -9,6 +9,7 @@ import (
 
 	"github.com/Autumn-27/artex/cveintel"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/guard"
 	acperm "github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -32,6 +33,18 @@ func compactIntents(ns []*db.Node, parentsOf, yieldsOf map[int64][]int64) []map[
 		}
 		if deps, ok := p["depends_on"]; ok && deps != nil {
 			m["depends_on"] = deps
+		}
+		if rat, ok := p["rationale"].(string); ok && strings.TrimSpace(rat) != "" {
+			m["rationale"] = rat
+		}
+		if fb, ok := p["fallback"].(string); ok && strings.TrimSpace(fb) != "" {
+			m["fallback"] = fb
+		}
+		if asm, ok := p["assumptions"]; ok && asm != nil {
+			m["assumptions"] = asm
+		}
+		if rg, ok := p["risk_gate"].(string); ok && strings.TrimSpace(rg) != "" {
+			m["risk_gate"] = rg
 		}
 		if n.Inherited {
 			m["source_task_id"] = n.SourceTaskID
@@ -1043,13 +1056,47 @@ func (t *ToolSet) nodeDetail() actool.CoreTool {
 
 // intentItem 是 add_intent 批量/单条的一条探索方向。
 type intentItem struct {
-	Summary   string            `json:"summary"`
-	AssetIDs  []json.RawMessage `json:"asset_ids"`
-	ParentIDs []json.RawMessage `json:"parent_ids"`
-	Priority  int               `json:"priority"`
-	Role      string            `json:"role,omitempty"`
-	Wave      int               `json:"wave,omitempty"`
-	DependsOn []json.RawMessage `json:"depends_on,omitempty"`
+	Summary     string            `json:"summary"`
+	AssetIDs    []json.RawMessage `json:"asset_ids"`
+	ParentIDs   []json.RawMessage `json:"parent_ids"`
+	Priority    int               `json:"priority"`
+	Role        string            `json:"role,omitempty"`
+	Wave        int               `json:"wave,omitempty"`
+	DependsOn   []json.RawMessage `json:"depends_on,omitempty"`
+	Rationale   string            `json:"rationale,omitempty"`
+	Fallback    string            `json:"fallback,omitempty"`
+	Assumptions []string          `json:"assumptions,omitempty"`
+	RiskGate    string            `json:"risk_gate,omitempty"`
+}
+
+// NormalizeRiskGate validates an intent risk_gate value.
+// Empty defaults to "" (engine applies conservative advisory default).
+func NormalizeRiskGate(raw string) (string, bool) {
+	k := strings.ToLower(strings.TrimSpace(raw))
+	switch k {
+	case "", "read_only", "requires_approval", "destructive_blocked":
+		return k, true
+	default:
+		return "", false
+	}
+}
+
+func redactNonEmptyStrings(items []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, s := range items {
+		clean := strings.TrimSpace(guard.RedactSecrets(s))
+		if clean == "" {
+			continue
+		}
+		key := strings.ToLower(clean)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, clean)
+	}
+	return out
 }
 
 // addOneIntent 创建一条意图节点并连上游血缘，返回 id。
@@ -1107,6 +1154,13 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 	if it.Wave < 0 || it.Wave > 6 {
 		return 0, fmt.Errorf("invalid wave %d: must be 0..6", it.Wave)
 	}
+	riskGate, ok := NormalizeRiskGate(it.RiskGate)
+	if !ok {
+		return 0, fmt.Errorf("invalid risk_gate %q: expected read_only, requires_approval, or destructive_blocked", it.RiskGate)
+	}
+	if riskGate == "destructive_blocked" {
+		return 0, fmt.Errorf("intent rejected: risk_gate=destructive_blocked actions are prohibited in authorized non-destructive assessments; propose a safe read-only verification instead")
+	}
 	deps := pidList(it.DependsOn)
 	for _, did := range deps {
 		dn, derr := t.ts.GetNodeWithSources(did)
@@ -1147,6 +1201,18 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 	if len(deps) > 0 {
 		payload["depends_on"] = deps
 	}
+	if rat := strings.TrimSpace(guard.RedactSecrets(it.Rationale)); rat != "" {
+		payload["rationale"] = rat
+	}
+	if fb := strings.TrimSpace(guard.RedactSecrets(it.Fallback)); fb != "" {
+		payload["fallback"] = fb
+	}
+	if asms := redactNonEmptyStrings(it.Assumptions); len(asms) > 0 {
+		payload["assumptions"] = asms
+	}
+	if riskGate != "" {
+		payload["risk_gate"] = riskGate
+	}
 	if len(anchors) > 0 {
 		payload["asset_ids"] = anchors
 	}
@@ -1171,7 +1237,7 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 }
 
 func (t *ToolSet) addIntent() actool.CoreTool {
-	return t.writeExpTool("add_intent", "Create exploration direction(s), add them to the frontier, and link them into the exploration chain. An intent is an open-ended exploration direction, not a fixed type — describe what to explore/verify/exploit in one sentence using summary.\n"+
+	return t.writeExpTool("add_intent", "Create exploration direction(s), add them to the frontier, and link them into the exploration chain. An intent is an open-ended exploration direction, not a fixed type — describe what to explore/enumerate/verify (non-destructive) in one sentence using summary.\n"+
 		"★ Prefer batching: put multiple new directions selected in a round into the intents array to submit at once (saves round-trips vs. calling one by one). Returns an ids array matching intents in length and order (failed items have id=0; see errors for details). For a single item, omit intents and provide top-level summary.",
 		obj(map[string]any{
 			"intents": map[string]any{
@@ -1180,24 +1246,32 @@ func (t *ToolSet) addIntent() actool.CoreTool {
 				"items": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
-						"summary":    str("One-sentence exploration direction: target + what + why"),
-						"asset_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
-						"parent_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
-						"priority":   intp("Priority 0-10, default 5"),
-						"role":       map[string]any{"type": "string", "enum": swarmRoleEnum()},
-						"wave":       intp("Execution wave 0-6"),
-						"depends_on": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
+						"summary":     str("One-sentence exploration direction: target + what + why"),
+						"asset_ids":   map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
+						"parent_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
+						"priority":    intp("Priority 0-10, default 5"),
+						"role":        map[string]any{"type": "string", "enum": swarmRoleEnum()},
+						"wave":        intp("Execution wave 0-6"),
+						"depends_on":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
+						"rationale":   str("Why this step advances the goal and what fact/gap justifies it"),
+						"fallback":    str("Non-destructive fallback check/tool if blocked (403/429/timeout/missing binary)"),
+						"assumptions": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Explicit safe default assumptions when context is incomplete"},
+						"risk_gate":   map[string]any{"type": "string", "enum": []string{"read_only", "requires_approval", "destructive_blocked"}},
 					},
 					"required": []string{"summary"},
 				},
 			},
-			"summary":    str("[Single] One-sentence description of this exploration direction: what to do and why. Clear direction is sufficient; does not depend on asset ids."),
-			"asset_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Target asset id(s) to test/attack for this direction (**pass whenever possible**, 0/1/multiple; these are asset ids returned by list_assets, not exploration node ids): which assets (sites/endpoints/parameters/hosts, etc.) this exploration direction targets. Whenever the direction focuses on specific assets, be sure to include them — this is the structured marker of which targets this exploration hits, used for coverage deduplication and linking intents into the asset chain. Leave empty only for purely global reconnaissance with no specific target asset."},
-			"parent_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Upstream anchor id(s) (optional, 0/1/multiple): which confirmed fact/finding node(s) this direction derives from. **Only existing fact/finding node ids are allowed — never intents/goals/hints** — intents must be anchored in confirmed knowledge (discovery-driven, not ungrounded planning). Pass multiple when several facts combine into a new intent; leave empty for top-level new reconnaissance directions (automatically linked to the task's origin fact)."},
-			"priority":   intp("Priority 0-10, default 5"),
-			"role":       map[string]any{"type": "string", "description": "Optional Swarm specialist worker role (defaults to generic 'worker').", "enum": swarmRoleEnum()},
-			"wave":       intp("Optional execution wave 0-6 (0=preflight, 1=ASM/recon, 2=service/cloud/IaC, 3=web/API/auth/realtime/browser, 4=nuclei/secrets/SAST, 5=verification, 6=purple-team/report)"),
-			"depends_on": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Optional prerequisite intent node IDs that must finish before this intent can be claimed."},
+			"summary":     str("[Single] One-sentence description of this exploration direction: what to do and why. Clear direction is sufficient; does not depend on asset ids."),
+			"asset_ids":   map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Target asset id(s) to test/attack for this direction (**pass whenever possible**, 0/1/multiple; these are asset ids returned by list_assets, not exploration node ids): which assets (sites/endpoints/parameters/hosts, etc.) this exploration direction targets. Whenever the direction focuses on specific assets, be sure to include them — this is the structured marker of which targets this exploration hits, used for coverage deduplication and linking intents into the asset chain. Leave empty only for purely global reconnaissance with no specific target asset."},
+			"parent_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Upstream anchor id(s) (optional, 0/1/multiple): which confirmed fact/finding node(s) this direction derives from. **Only existing fact/finding node ids are allowed — never intents/goals/hints** — intents must be anchored in confirmed knowledge (discovery-driven, not ungrounded planning). Pass multiple when several facts combine into a new intent; leave empty for top-level new reconnaissance directions (automatically linked to the task's origin fact)."},
+			"priority":    intp("Priority 0-10, default 5"),
+			"role":        map[string]any{"type": "string", "description": "Optional Swarm specialist worker role (defaults to generic 'worker').", "enum": swarmRoleEnum()},
+			"wave":        intp("Optional execution wave 0-6 (0=preflight, 1=ASM/recon, 2=service/cloud/IaC, 3=web/API/auth/realtime/browser, 4=nuclei/secrets/SAST, 5=verification, 6=purple-team/report)"),
+			"depends_on":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Optional prerequisite intent node IDs that must finish before this intent can be claimed."},
+			"rationale":   str("Optional rationale explaining why this direction advances the goal"),
+			"fallback":    str("Optional non-destructive fallback check/tool if blocked"),
+			"assumptions": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional explicit safe default assumptions"},
+			"risk_gate":   map[string]any{"type": "string", "description": "Safety gate tier: read_only | requires_approval | destructive_blocked (destructive_blocked is rejected).", "enum": []string{"read_only", "requires_approval", "destructive_blocked"}},
 		}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {

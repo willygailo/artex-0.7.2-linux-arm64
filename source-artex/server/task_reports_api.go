@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/report"
+	"github.com/Autumn-27/artex/surface"
 )
 
 func (s *Server) generateTaskReportSnapshot(ctx context.Context, t *Task, kind, customTitle string, includeUnverified bool) (*db.TaskReportSummary, error) {
@@ -66,7 +68,12 @@ func (s *Server) generateTaskReportSnapshot(ctx context.Context, t *Task, kind, 
 			meta.RoERef = roe.AuthRef
 			meta.RoEProfile = roe.Profile
 		}
+		if assets, aErr := s.m.assets.QueryByTask(taskID, "", 500, 0); aErr == nil && len(assets) > 0 {
+			groups, _ := surface.BuildAssetGroups(assets, fs)
+			meta.ExposurePaths, meta.TopFixes = surface.BuildExposurePaths(groups, fs)
+		}
 	}
+	meta.Assumptions, meta.Fallbacks = collectTaskAssumptionsAndFallbacks(t)
 
 	counts := report.ComputeTaskReportCounts(fs)
 	scorecard := report.BuildHardeningScorecard(fs)
@@ -107,6 +114,65 @@ func (s *Server) generateTaskReportSnapshot(ctx context.Context, t *Task, kind, 
 		CSVBody:      string(csvBytes),
 		BundleSHA256: bundleHash,
 	})
+}
+
+func collectTaskAssumptionsAndFallbacks(t *Task) (assumptions, fallbacks []string) {
+	if t == nil || t.Store == nil {
+		return nil, nil
+	}
+	seenA := map[string]bool{}
+	seenF := map[string]bool{}
+	addA := func(raw string) {
+		c := strings.TrimSpace(guard.RedactSecrets(raw))
+		if c == "" {
+			return
+		}
+		k := strings.ToLower(c)
+		if !seenA[k] {
+			seenA[k] = true
+			assumptions = append(assumptions, c)
+		}
+	}
+	addF := func(raw string) {
+		c := strings.TrimSpace(guard.RedactSecrets(raw))
+		if c == "" {
+			return
+		}
+		k := strings.ToLower(c)
+		if !seenF[k] {
+			seenF[k] = true
+			fallbacks = append(fallbacks, c)
+		}
+	}
+	for _, kind := range []string{db.KindFact, db.KindIntent} {
+		nodes, err := t.Store.ListByKind(kind, 500)
+		if err != nil {
+			continue
+		}
+		for _, n := range nodes {
+			if n == nil || len(n.Payload) == 0 {
+				continue
+			}
+			var p struct {
+				Assumptions      []string `json:"assumptions"`
+				Fallback         string   `json:"fallback"`
+				FallbackDefaults []string `json:"fallback_defaults"`
+			}
+			if json.Unmarshal(n.Payload, &p) != nil {
+				continue
+			}
+			for _, a := range p.Assumptions {
+				addA(a)
+			}
+			if p.Fallback != "" {
+				addF(p.Fallback)
+			}
+			for _, fb := range p.FallbackDefaults {
+				addF(fb)
+			}
+		}
+	}
+	return assumptions, fallbacks
 }
 
 func (s *Server) taskReportsList(w http.ResponseWriter, r *http.Request) {

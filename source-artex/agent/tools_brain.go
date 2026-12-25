@@ -11,13 +11,14 @@ import (
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/hardening"
 	"github.com/Autumn-27/artex/report"
+	"github.com/Autumn-27/artex/surface"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
 // renderBrainSummary injects a compact, zero-error read-only snapshot of the
-// task's open brainstorming hypotheses and 10-domain hardening baseline into
-// the planner wake-up prompt so every planning round closes the feedback loop.
-func renderBrainSummary(ctx context.Context, taskID int64) string {
+// task's open brainstorming hypotheses, dynamic hardening baseline, and top
+// likelihood × impact theoretical exposure paths into the planner wake-up prompt.
+func renderBrainSummary(ctx context.Context, taskID int64, as *db.AssetStore) string {
 	pg := DefaultPG
 	if pg == nil || taskID <= 0 {
 		return ""
@@ -49,15 +50,34 @@ func renderBrainSummary(ctx context.Context, taskID int64) string {
 			}
 		}
 		if len(gaps) > 0 {
-			parts = append(parts, fmt.Sprintf("hardening_score=%d/100 gaps=[%s]", sc.Score, strings.Join(gaps, ", ")))
+			parts = append(parts, fmt.Sprintf("hardening_score=%d/100 (%d domains) gaps=[%s]", sc.Score, len(sc.Domains), strings.Join(gaps, ", ")))
 		} else {
-			parts = append(parts, fmt.Sprintf("hardening_score=%d/100 (no confirmed domain gaps yet)", sc.Score))
+			parts = append(parts, fmt.Sprintf("hardening_score=%d/100 (%d domains; no confirmed domain gaps yet)", sc.Score, len(sc.Domains)))
+		}
+		if as != nil {
+			if assets, aErr := as.QueryByTask(taskID, "", 500, 0); aErr == nil && len(assets) > 0 {
+				groups, _ := surface.BuildAssetGroups(assets, fs)
+				paths, fixes := surface.BuildExposurePaths(groups, fs)
+				if len(paths) > 0 {
+					var topP []string
+					for i, p := range paths {
+						if i >= 3 {
+							break
+						}
+						topP = append(topP, fmt.Sprintf("%s [%s L=%.1fxI=%.1f=%d choke=%s]", p.GroupKey, strings.Join(p.Layers, "→"), p.LikelihoodScore, p.ImpactScore, p.RiskScore, p.ChokePoint))
+					}
+					parts = append(parts, "top_exposure_paths: "+strings.Join(topP, "; "))
+				}
+				if len(fixes) > 0 {
+					parts = append(parts, fmt.Sprintf("top_choke_point_fix: layer=%s risk_reduced=%d paths=%d", fixes[0].Layer, fixes[0].RiskReduced, fixes[0].PathsImpact))
+				}
+			}
 		}
 	}
 	if len(parts) == 0 {
 		return ""
 	}
-	return "\n\n[Defensive Brain & Hardening Feedback Loop]:\n- " + strings.Join(parts, "\n- ")
+	return "\n\n[Defensive Brain, Exposure Paths & Hardening Feedback Loop]:\n- " + strings.Join(parts, "\n- ")
 }
 
 func (t *ToolSet) brainKBSearchTool() actool.CoreTool {
@@ -117,7 +137,7 @@ func (t *ToolSet) brainCorrelateTool() actool.CoreTool {
 func (t *ToolSet) listHardeningGapsTool() actool.CoreTool {
 	return readTool(
 		"list_hardening_gaps",
-		"Load the 10 declarative enterprise hardening policy packs and compare them against this task's confirmed findings to identify uncovered defensive weakspots.",
+		"Load the declarative enterprise hardening policy packs (policies/hardening/*.yaml) and compare them against this task's confirmed findings to identify uncovered defensive weakspots.",
 		obj(map[string]any{
 			"include_controls": map[string]any{"type": "boolean", "description": "Include per-domain control IDs/titles (default false for compact output)"},
 		}),

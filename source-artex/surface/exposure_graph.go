@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net"
 	"sort"
 	"strings"
@@ -54,19 +55,25 @@ type AssetGroup struct {
 // ExposurePath models a read-only theoretical multi-hop defensive risk path
 // across infrastructure layers inside one asset group (zero live chaining).
 type ExposurePath struct {
-	GroupKey    string   `json:"group_key"`
-	Layers      []string `json:"layers"`
-	RiskScore   int      `json:"risk_score"`
-	HasKEV      bool     `json:"has_kev,omitempty"`
-	FindingIDs  []int64  `json:"finding_ids,omitempty"`
-	ChokePoint  string   `json:"choke_point"`
-	Remediation string   `json:"remediation"`
+	GroupKey          string   `json:"group_key"`
+	Layers            []string `json:"layers"`
+	LikelihoodScore   float64  `json:"likelihood_score"` // 0.0-10.0 deterministic
+	ImpactScore       float64  `json:"impact_score"`     // 0.0-10.0 deterministic
+	RiskScore         int      `json:"risk_score"`       // round(likelihood * impact), 0-100
+	HasKEV            bool     `json:"has_kev,omitempty"`
+	LikelihoodDrivers []string `json:"likelihood_drivers,omitempty"`
+	ImpactDrivers     []string `json:"impact_drivers,omitempty"`
+	ChainNarrative    string   `json:"chain_narrative,omitempty"`
+	FindingIDs        []int64  `json:"finding_ids,omitempty"`
+	ChokePoint        string   `json:"choke_point"`
+	Remediation       string   `json:"remediation"`
 }
 
 // ChokePointFix ranks single remediation actions eliminating the most theoretical paths.
 type ChokePointFix struct {
 	Layer       string `json:"layer"`
 	PathsImpact int    `json:"paths_impacted"`
+	RiskReduced int    `json:"risk_reduced"`
 	Priority    string `json:"priority"`
 	Action      string `json:"action"`
 }
@@ -449,12 +456,14 @@ func (s *Store) ListLinks(ctx context.Context, taskID int64) ([]ExposureLink, er
 }
 
 // BuildExposurePaths derives read-only theoretical multi-hop risk paths per
-// AssetGroup and ranks single defensive choke-point fixes (zero lateral movement).
+// AssetGroup scored by deterministic likelihood × impact (0-100), and ranks
+// single defensive choke-point fixes by cumulative risk reduced (zero lateral movement).
 func BuildExposurePaths(groups []AssetGroup, findings []*db.DBFinding) ([]ExposurePath, []ChokePointFix) {
 	canonicalOrder := []string{LayerDNS, LayerFirewall, LayerProcess, LayerFiles, LayerDB}
 	sevByLayer := map[string]int{}
 	kevByLayer := map[string]bool{}
 	fidsByLayer := map[string][]int64{}
+	findingsByLayer := map[string][]*db.DBFinding{}
 	for _, f := range findings {
 		if f == nil {
 			continue
@@ -462,6 +471,7 @@ func BuildExposurePaths(groups []AssetGroup, findings []*db.DBFinding) ([]Exposu
 		l := ClassifyFindingLayer(f)
 		sevByLayer[l] += db.SeverityRank(f.Severity) * 10
 		fidsByLayer[l] = append(fidsByLayer[l], f.ID)
+		findingsByLayer[l] = append(findingsByLayer[l], f)
 		if f.IsKEV {
 			kevByLayer[l] = true
 		}
@@ -469,19 +479,18 @@ func BuildExposurePaths(groups []AssetGroup, findings []*db.DBFinding) ([]Exposu
 
 	var paths []ExposurePath
 	impact := map[string]int{}
+	riskReduced := map[string]int{}
 	for _, g := range groups {
 		var chain []string
-		score := 0
 		hasKEV := false
 		var fids []int64
+		var chainFindings []*db.DBFinding
 		seenF := map[int64]bool{}
 		for _, l := range canonicalOrder {
 			if g.LayerCounts[l] > 0 {
 				chain = append(chain, l)
-				score += sevByLayer[l]
 				if kevByLayer[l] {
 					hasKEV = true
-					score += 20
 				}
 				for _, fid := range fidsByLayer[l] {
 					if !seenF[fid] {
@@ -489,11 +498,136 @@ func BuildExposurePaths(groups []AssetGroup, findings []*db.DBFinding) ([]Exposu
 						fids = append(fids, fid)
 					}
 				}
+				chainFindings = append(chainFindings, findingsByLayer[l]...)
 			}
 		}
 		if len(chain) < 2 {
 			continue
 		}
+
+		// Deduplicate chainFindings by ID while preserving order.
+		dedupFindings := make([]*db.DBFinding, 0, len(chainFindings))
+		seenFID := map[int64]bool{}
+		for _, f := range chainFindings {
+			if f.ID > 0 && seenFID[f.ID] {
+				continue
+			}
+			if f.ID > 0 {
+				seenFID[f.ID] = true
+			}
+			dedupFindings = append(dedupFindings, f)
+		}
+
+		// Deterministic Likelihood (0.0–10.0)
+		likelihood := 1.5
+		var lDrivers []string
+		var maxEPSS float64
+		bestProof := 0 // 0=none/weak, 1=moderate, 2=confirmed+strong
+		maxSevRank := 0
+		maxSevLabel := "none"
+		for _, f := range dedupFindings {
+			if f.EPSSScore > maxEPSS {
+				maxEPSS = f.EPSSScore
+			}
+			grade := db.ComputeProofGrade(f)
+			confirmed := strings.EqualFold(f.VerificationState, "confirmed")
+			switch {
+			case confirmed && grade == db.ProofGradeStrong:
+				bestProof = 2
+			case (grade == db.ProofGradeModerate || confirmed) && bestProof < 1:
+				bestProof = 1
+			}
+			if r := db.SeverityRank(f.Severity); r > maxSevRank {
+				maxSevRank = r
+				maxSevLabel = strings.ToLower(strings.TrimSpace(f.Severity))
+			}
+		}
+		if len(dedupFindings) > 0 {
+			likelihood = 2.0
+		}
+		if maxEPSS > 0 {
+			epss := maxEPSS
+			if epss > 1 {
+				epss = 1
+			}
+			likelihood += math.Min(epss*5.0, 5.0)
+			lDrivers = append(lDrivers, fmt.Sprintf("EPSS %.1f%%", epss*100))
+		} else if len(dedupFindings) > 0 {
+			likelihood += 1.0
+			lDrivers = append(lDrivers, "baseline likelihood (no EPSS feed)")
+		}
+		if hasKEV {
+			likelihood += 2.5
+			lDrivers = append(lDrivers, "CISA KEV actively exploited")
+		}
+		if g.LayerCounts[LayerDNS] > 0 || g.LayerCounts[LayerFirewall] > 0 {
+			likelihood += 1.5
+			lDrivers = append(lDrivers, "public DNS/edge layer exposed")
+		}
+		switch bestProof {
+		case 2:
+			likelihood += 1.5
+			lDrivers = append(lDrivers, "confirmed strong proof")
+		case 1:
+			likelihood += 0.8
+			lDrivers = append(lDrivers, "moderate/confirmed proof")
+		default:
+			if len(dedupFindings) > 0 {
+				lDrivers = append(lDrivers, "unverified/weak proof")
+			}
+		}
+		likelihood = math.Round(clampFloat(likelihood, 0.5, 10.0)*10) / 10
+
+		// Deterministic Impact (0.0–10.0)
+		impactScore := 1.0
+		var iDrivers []string
+		switch maxSevRank {
+		case 4:
+			impactScore = 5.5
+		case 3:
+			impactScore = 4.2
+		case 2:
+			impactScore = 2.8
+		case 1:
+			impactScore = 1.5
+		}
+		if maxSevRank > 0 {
+			iDrivers = append(iDrivers, fmt.Sprintf("max severity: %s", maxSevLabel))
+		}
+		hasLayer := func(name string) bool {
+			for _, l := range chain {
+				if l == name {
+					return true
+				}
+			}
+			return false
+		}
+		switch {
+		case hasLayer(LayerDB):
+			impactScore += 2.5
+			iDrivers = append(iDrivers, "reaches db layer")
+		case hasLayer(LayerFiles):
+			impactScore += 1.8
+			iDrivers = append(iDrivers, "reaches files layer")
+		case hasLayer(LayerProcess):
+			impactScore += 1.4
+			iDrivers = append(iDrivers, "reaches process layer")
+		case hasLayer(LayerFirewall):
+			impactScore += 0.9
+			iDrivers = append(iDrivers, "reaches firewall layer")
+		default:
+			impactScore += 0.6
+			iDrivers = append(iDrivers, "reaches dns layer")
+		}
+		blast := math.Min(float64(len(chain))*0.4, 2.0)
+		if g.AssetCount >= 5 {
+			blast += 0.5
+		}
+		impactScore += blast
+		iDrivers = append(iDrivers, fmt.Sprintf("%d asset(s) across %d layers", g.AssetCount, len(chain)))
+		impactScore = math.Round(clampFloat(impactScore, 0.5, 10.0)*10) / 10
+
+		score := int(math.Round(likelihood * impactScore))
 		if score > 100 {
 			score = 100
 		}
@@ -506,43 +640,68 @@ func BuildExposurePaths(groups []AssetGroup, findings []*db.DBFinding) ([]Exposu
 		}
 		for _, l := range chain {
 			impact[l]++
+			riskReduced[l] += score
 		}
+		narrative := fmt.Sprintf("Theoretical read-only path across %s (L=%.1f x I=%.1f = %d/100; %d finding(s)); break at %s.",
+			strings.Join(chain, " → "), likelihood, impactScore, score, len(fids), choke)
 		paths = append(paths, ExposurePath{
-			GroupKey:    g.Key,
-			Layers:      chain,
-			RiskScore:   score,
-			HasKEV:      hasKEV,
-			FindingIDs:  fids,
-			ChokePoint:  choke,
-			Remediation: guard.RedactSecrets(LayerCatalog[choke].DefaultRec),
+			GroupKey:          g.Key,
+			Layers:            chain,
+			LikelihoodScore:   likelihood,
+			ImpactScore:       impactScore,
+			RiskScore:         score,
+			HasKEV:            hasKEV,
+			LikelihoodDrivers: lDrivers,
+			ImpactDrivers:     iDrivers,
+			ChainNarrative:    guard.RedactSecrets(narrative),
+			FindingIDs:        fids,
+			ChokePoint:        choke,
+			Remediation:       guard.RedactSecrets(LayerCatalog[choke].DefaultRec),
 		})
 	}
 	sort.Slice(paths, func(i, j int) bool {
 		if paths[i].RiskScore != paths[j].RiskScore {
 			return paths[i].RiskScore > paths[j].RiskScore
 		}
+		if paths[i].HasKEV != paths[j].HasKEV {
+			return paths[i].HasKEV
+		}
 		return paths[i].GroupKey < paths[j].GroupKey
 	})
 	var fixes []ChokePointFix
 	for l, cnt := range impact {
 		prio := "medium"
-		if cnt >= 2 || kevByLayer[l] || sevByLayer[l] >= 40 {
+		if cnt >= 2 || kevByLayer[l] || sevByLayer[l] >= 40 || riskReduced[l] >= 120 {
 			prio = "high"
 		}
 		fixes = append(fixes, ChokePointFix{
 			Layer:       l,
 			PathsImpact: cnt,
+			RiskReduced: riskReduced[l],
 			Priority:    prio,
 			Action:      guard.RedactSecrets(LayerCatalog[l].DefaultRec),
 		})
 	}
 	sort.Slice(fixes, func(i, j int) bool {
+		if fixes[i].RiskReduced != fixes[j].RiskReduced {
+			return fixes[i].RiskReduced > fixes[j].RiskReduced
+		}
 		if fixes[i].PathsImpact != fixes[j].PathsImpact {
 			return fixes[i].PathsImpact > fixes[j].PathsImpact
 		}
 		return fixes[i].Layer < fixes[j].Layer
 	})
 	return paths, fixes
+}
+
+func clampFloat(v, minV, maxV float64) float64 {
+	if v < minV {
+		return minV
+	}
+	if v > maxV {
+		return maxV
+	}
+	return v
 }
 
 // EnsureRedactedControl verifies no accidentally unmasked token remains in notes.

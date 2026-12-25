@@ -15,7 +15,7 @@ finding stays bound to the assets, HTTP traffic, and proof hashes that justify i
 [![X](web/public/x-badge.svg)](https://x.com/racem_m3lm)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20server-5865F2?logo=discord&logoColor=white)](https://discord.gg/VKyvMTcgXh)
 
-[Quick start](#quick-start) · [Install & Setup](W-Instalition.md) · [Docker Run](Docker-Run.md) · [Full Clean](full-clean.md) · [Swarm Prompt](Prompt.md) · [Swarm & Features](#swarm-playbooks--reporting) · [Configuration](#configuration) · [Operations](#operations) · [Architecture](#architecture) · [Security](#security)
+[Quick start](#quick-start) · [Install & Setup](W-Instalition.md) · [Docker Run](Docker-Run.md) · [Full Clean](full-clean.md) · [Playbooks (`GET /api/playbooks`)](#swarm-playbooks--reporting) · [Swarm & Features](#swarm-playbooks--reporting) · [Configuration](#configuration) · [Operations](#operations) · [Architecture](#architecture) · [Security](#security)
 
 [![Join us on Discord](https://img.shields.io/badge/JOIN%20US%20ON-DISCORD-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/VKyvMTcgXh) [![Follow me on X](web/public/x-badge-big.svg)](https://x.com/racem_m3lm)
 
@@ -58,7 +58,7 @@ Use the dedicated single-purpose guides at the repo root:
 | [**W-Instalition.md**](W-Instalition.md) | One-shot install (`.env`, data dirs, build, 6 containers, MCP DB config, ScopeSentry login, checks) + 3-step browser setup |
 | [**Docker-Run.md**](Docker-Run.md) | 3 copy-paste commands: **Auto Run All**, **Check All Healthy**, and **Stop All** |
 | [**full-clean.md**](full-clean.md) | 1 copy-paste command to wipe and reset the ARTEX Docker stack only (leaves other projects and `.env` untouched) |
-| [**Prompt.md**](Prompt.md) | One-shot Wave 0–6 (incl. Wave 4.5 CVE Intel) autonomous Swarm assessment prompt (replace `{'URL/IP/DOMAIN'}` with an authorized target) |
+| **Playbooks** (`GET /api/playbooks`) | 8 built-in authorized methodologies including `authorized_lifecycle_v2` (Wave 0–6 with `rationale`, `fallback`, `assumptions`, `risk_gate`, and `likelihood × impact` exposure paths; replaces removed `Prompt.md`) |
 | [**docs/security-hardening.md**](docs/security-hardening.md) | Linux + Docker Compose security hardening baseline and operations runbook |
 | [**MAINTAINER.md**](MAINTAINER.md) | Maintainer notes and contact info |
 
@@ -104,7 +104,7 @@ All host ports bind to `127.0.0.1` by default (`ARTEX_BIND_ADDR`).
   - `INSTALL_CICD_IAC_PACK=1` *(Tier C, default `0`)*: `actionlint` `1.7.12`, `zizmor` `1.33.1`, `hadolint` `2.17.0`, `conftest` `0.71.1`, `cosign` `3.1.7`, `yq` `4.55.1`
   - `INCLUDE_BBOT=1` *(default `0`)*: `bbot`
   - `REQUIRE_TOOL_SHA256=1` *(default `1` in `docker-compose.yml` & `.env.example`; `0` in standalone `Dockerfile`)*: fail closed against [`deploy/tool-pins.env`](deploy/tool-pins.env) (**33** verified dual-arch `amd64`/`arm64` SHA-256 pins, installed via [`scripts/docker-install-packs.sh`](scripts/docker-install-packs.sh))
-- **Assets**: `nuclei-templates`, `sqlmap`, [`wordlists/`](wordlists/) (**5,123** priority-ordered curated entries / ~47.5 KB across `common.txt`, `api.txt`, `subdomains.txt`, `params.txt`, plus `well-known-security.txt`, `tech-cpe-map.json` with **53** mappings incl. AI/cloud/gateway stacks, and `cve-references.json` with **6** primary feeds, exposed via `WORDLISTS_DIR` & `FFUF_WORDLISTS_DIR`, plus `fetch-seclists.sh` with `--verify-local`, `--only`, `--refresh`, and `--clean-cache`), **13** declarative hardening YAML policy packs in [`policies/hardening/`](policies/hardening/) (baked into `/app/policies/hardening` and mounted read-only via `ARTEX_POLICIES_DIR`), and [`Memory-Research-Autumn/AI-memory.md`](Memory-Research-Autumn/AI-memory.md) + **12 compact curated knowledge packs** in [`Memory-Research-Autumn/knowledge/`](Memory-Research-Autumn/knowledge/INDEX.md) (mounted read-only at `/opt/knowledge/knowledge:ro`, auto-seeded into PostgreSQL `kb_documents` via `ARTEX_KB_AUTOSEED=1`, manual `POST /api/brain/kb/sync`; raw numbered files quarantined outside Git/Docker/KB).
+- **Assets**: `nuclei-templates`, `sqlmap`, [`wordlists/`](wordlists/) (**5,123** priority-ordered curated entries / ~47.5 KB across `common.txt`, `api.txt`, `subdomains.txt`, `params.txt`, plus `well-known-security.txt`, `tech-cpe-map.json` with **53** mappings incl. AI/cloud/gateway stacks, and `cve-references.json` with **6** primary feeds, exposed via `WORDLISTS_DIR` & `FFUF_WORDLISTS_DIR`, plus `fetch-seclists.sh` with `--verify-local`, `--only`, `--refresh`, and `--clean-cache`), **15** declarative hardening YAML policy packs in [`policies/hardening/`](policies/hardening/) (baked into `/app/policies/hardening` and mounted read-only via `ARTEX_POLICIES_DIR`), and [`Memory-Research-Autumn/AI-memory.md`](Memory-Research-Autumn/AI-memory.md) + **12 compact curated knowledge packs** in [`Memory-Research-Autumn/knowledge/`](Memory-Research-Autumn/knowledge/INDEX.md) (mounted read-only at `/opt/knowledge/knowledge:ro`, auto-seeded into PostgreSQL `kb_documents` via `ARTEX_KB_AUTOSEED=1`, manual `POST /api/brain/kb/sync`; raw numbered files quarantined outside Git/Docker/KB).
 
 ### 47 host skills / 46 mounted ([`skills/`](skills/))
 
@@ -144,22 +144,26 @@ All host ports bind to `127.0.0.1` by default (`ARTEX_BIND_ADDR`).
 - **Smart Target Drop & Preflight Gate** (`POST /api/tasks/preflight`, `source-artex/server/preflight.go`):
   normalizes URL/IP/CIDR/domain inputs, checks built-in intercept/RoE rules, recommends matching
   playbooks/Swarm roles, and requires explicit operator confirmation before launch.
-- **Defensive Brain KB, Structured Brainstorming, Eval Loop & 13-Domain Hardening**
+- **Defensive Brain KB, Structured Brainstorming, Eval Loop & 15-Domain Hardening**
   (`source-artex/brain/`, `source-artex/hardening/`, `source-artex/eval/`, `source-artex/surface/`,
   `policies/hardening/`):
   - **Brain KB & Proposals:** `GET /api/brain/kb/search`, `POST /api/brain/kb`, `POST /api/brain/correlate`, `GET/POST /api/brain/proposals`, `PATCH /api/brain/proposals/{id}`.
-  - **Task Hypotheses & Weakspot Board:** `GET/POST /api/tasks/{id}/hypotheses`, `PATCH /api/tasks/{id}/hypotheses/{hid}` (also wired directly into the Planner via `brain_kb_search`, `brain_correlate`, `list_hardening_gaps`, `record_hypotheses`, `update_hypothesis_status`, `list_hypotheses`, and `propose_kb_improvement`).
+  - **Task Hypotheses & Weakspot Board:** `GET/POST /api/tasks/{id}/hypotheses`, `PATCH /api/tasks/{id}/hypotheses/{hid}` (also wired directly into the Planner via `brain_kb_search`, `brain_correlate`, `list_hardening_gaps`, `record_hypotheses`, `update_hypothesis_status`, `list_hypotheses`, and `propose_kb_improvement`). Preflight `InitialHypotheses`, `DraftWavePlan`, `ApprovalGates`, `Assumptions`, and `FallbackDefaults` persist automatically on `POST /api/tasks`.
   - **Hardening Policies & Task-Scoped Drift:** `GET /api/hardening/policies`, `GET /api/hardening/scorecard`, `POST /api/hardening/snapshots`, `GET /api/hardening/drift` (optional `?task_id=`).
   - **Human-Gated Eval Loop:** `GET/POST /api/eval/feedback`, `GET/POST /api/eval/runs`, `POST /api/eval/calibrate`.
-  - **5-Layer Read-Only Surface & Exposure Map:** `GET /api/tasks/{id}/surface`, `POST /api/tasks/{id}/surface/rebuild` (`dns`, `firewall`, `db` → *Access, Encryption & Backup Posture*, `process`, `files`), including deterministic `AssetGroup` rollups (`/24` IPv4, `/64` IPv6) and `BuildExposurePaths` multi-hop choke-point fixes (`exposure_paths`, `top_fixes`).
+  - **5-Layer Read-Only Surface & Exposure Map:** `GET /api/tasks/{id}/surface`, `POST /api/tasks/{id}/surface/rebuild` (`dns`, `firewall`, `db` → *Access, Encryption & Backup Posture*, `process`, `files`), including deterministic `AssetGroup` rollups (`/24` IPv4, `/64` IPv6) and `BuildExposurePaths` multi-hop read-only choke-point fixes scored by `likelihood × impact` (`likelihood_score`, `impact_score`, `risk_score`, `risk_reduced`).
+- **Intent Lifecycle Metadata, Opt-In Strict Wave Gates & Wave 6 Auto-Chaining** (`source-artex/agent/tools.go`, `source-artex/server/engine_swarm.go`):
+  - `add_intent` accepts optional secret-redacted `rationale`, `fallback`, `assumptions`, and `risk_gate` (`read_only` | `requires_approval` | `destructive_blocked`; `destructive_blocked` is rejected).
+  - Opt-in `strict_wave_gates` on task creation blocks claiming Wave `N` while Waves `0..N-1` still have open/running intents (defaults to `false`).
+  - Confirmed findings matching `ARTEX_AUTO_CHAIN_SEVERITIES` (default `critical,high`, always including `is_kev=true`) auto-chain once into `cve_intel_worker` (when CVE/ecosystem metadata exists) → `purple_team_worker` → `remediation_worker` (`DisableBash: true`).
 - **CVE Intelligence, SBOM & Remediation Tracking** (`source-artex/server/cve_api.go`, `source-artex/server/sbom_api.go`):
   `GET /api/cve/search`, `POST /api/cve/sync`, `GET /api/cve/sync/status`, `POST /api/cve/import`,
   `POST /api/cve/correlate/{taskID}`, `GET /api/cve/{id}`, `POST /api/findings/{id}/cve-enrich`,
   `GET/PUT /api/findings/{id}/remediation`, `GET /api/dashboard/vuln-posture`,
   `GET /api/sbom`, `POST /api/sbom/upload`, and `GET /api/sbom/diff` (also callable by agents via `sbom_diff`).
-- **7 methodology playbooks** (`GET /api/playbooks`, `source-artex/server/playbooks.go`):
+- **8 methodology playbooks** (`GET /api/playbooks`, `source-artex/server/playbooks.go`):
   `web_wstg`, `api_top10`, `external_asm`, `cloud_iac_k8s`, `whitebox_supply_chain`,
-  `full_enterprise_swarm`, `cve_vuln_intel_lifecycle`.
+  `full_enterprise_swarm`, `cve_vuln_intel_lifecycle`, `authorized_lifecycle_v2`.
 - **`ingest_scan_output` (19 formats)** (`source-artex/ingest/ingest.go`):
   `nuclei-jsonl`, `ffuf-json`, `httpx-jsonl`, `nmap-xml`, `subfinder-jsonl`, `dnsx-jsonl`,
   `trivy-json`, `syft-cyclonedx`, `spdx-json`, `osv-scanner-json`, `grype-json`,
@@ -178,7 +182,7 @@ All host ports bind to `127.0.0.1` by default (`ARTEX_BIND_ADDR`).
   `source-artex/report/hardening.go`, `source-artex/server/task_reports_api.go`,
   `source-artex/server/finding_traffic_export.go`, `source-artex/server/metrics.go`):
   - Grades each finding's proof as `strong`, `moderate`, or `weak` (unverified traffic proof capped at `moderate`; refuted/`false_positive` at `weak`), supports explicit verification updates via `verify_finding`, and computes a deterministic SHA-256 proof digest (`ComputeProofHash`).
-  - Computes a dynamic 13-domain `0–100` hardening baseline scorecard (`BuildHardeningScorecard` loading `policies/hardening/*.yaml`).
+  - Computes a dynamic 15-domain `0–100` hardening baseline scorecard (`BuildHardeningScorecard` loading `policies/hardening/*.yaml`) and embeds ranked `likelihood × impact` exposure paths, choke-point fixes, explicit assumptions, and fallback logs in Markdown/HTML report snapshots.
   - Task report APIs: `GET /api/tasks/{id}/reports`, `POST /api/tasks/{id}/reports/generate`
     (`live`, `paused`, `stopped`, `final`, `cve_final` — persisting immutable `findings_json`/`csv_body` snapshots), and
     `GET /api/tasks/{id}/reports/{rid}/download` supporting `html`, `md`/`markdown`, `sarif`

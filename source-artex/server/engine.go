@@ -142,6 +142,9 @@ type Engine struct {
 	rolePaused      map[string]map[string]bool
 	roleCapOverride map[string]map[string]int
 	autoVerifySent  sync.Map // "<taskID>:<findingID>" -> true (prevents duplicate auto-verify intents)
+	postVerifySent  sync.Map // "<taskID>:<findingID>" -> true (prevents duplicate Wave 6 chains)
+	strictWaveGates sync.Map // "<taskID>" -> bool (opt-in strict sequential wave gating)
+	riskGateNoted   sync.Map // "<taskID>:<intentID>" -> true (rate-limits approval wait notes)
 
 	plannerRound sync.Map // taskID -> int, planner round counter (for UI round separators)
 
@@ -1083,6 +1086,9 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 		reason, wrote, err = worker.Execute(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich, notifyFindingFn)
 	}
 	e.EndLLMCall(t.ID)
+	if role == "verifier_worker" {
+		e.maybeEnqueuePostVerifyChain(t, intent.ID, role)
+	}
 	// model_error 收场 → 额外重跑几次（退避后再试）。仅在意图仍属本 work、任务
 	// 未暂停/未终止/未取消【且未进入收尾】时重试；否则让位给对应分支处理(收尾期不
 	// 再重试,避免退避挤占其他 worker 的优雅收尾窗口)。
@@ -1297,6 +1303,13 @@ func (e *Engine) claimNext(t *Task, name string) (*db.Node, string) {
 	fr, _ := t.Store.Frontier(50)
 	for _, in := range fr {
 		if !intentDependenciesMet(t, in) {
+			continue
+		}
+		if !e.waveGateAllowsClaim(t, in) {
+			continue
+		}
+		if allowed, gateReason := e.intentRiskGateAllowed(t, in); !allowed {
+			e.handleBlockedRiskGate(t, in, gateReason)
 			continue
 		}
 		role := intentRoleLabel(in)

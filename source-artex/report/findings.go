@@ -76,6 +76,8 @@ func TaskReportMarkdown(fs []*db.DBFinding, meta TaskReportMeta) string {
 	fmt.Fprintf(&b, "| Low | %d |\n\n", counts.Low)
 
 	b.WriteString(HardeningChecklistMarkdown(scorecard))
+	writeExposurePathsMarkdown(&b, meta)
+	writeAssumptionsAndFallbacksMarkdown(&b, meta)
 
 	if len(verified) == 0 {
 		b.WriteString("## Verified Findings\n\n_No proof-backed confirmed findings in this snapshot._\n\n")
@@ -94,6 +96,75 @@ func TaskReportMarkdown(fs []*db.DBFinding, meta TaskReportMeta) string {
 		}
 	}
 	return b.String()
+}
+
+func writeExposurePathsMarkdown(b *strings.Builder, meta TaskReportMeta) {
+	if len(meta.ExposurePaths) == 0 && len(meta.TopFixes) == 0 {
+		return
+	}
+	b.WriteString("## Theoretical Exposure Paths (Ranked by Likelihood × Impact)\n\n")
+	b.WriteString("_Read-only graph modeling over observed layers and findings (zero live lateral movement or exploit chaining)._\n\n")
+	if len(meta.ExposurePaths) > 0 {
+		b.WriteString("| Asset Group | Layers | Likelihood (0-10) | Impact (0-10) | Risk (L×I) | KEV | Choke Point | Remediation |\n")
+		b.WriteString("| --- | --- | :---: | :---: | :---: | :---: | --- | --- |\n")
+		for _, p := range meta.ExposurePaths {
+			kev := "No"
+			if p.HasKEV {
+				kev = "YES"
+			}
+			fmt.Fprintf(b, "| %s | %s | %.1f | %.1f | **%d** | %s | %s | %s |\n",
+				mdPipeSafe(guard.RedactSecrets(p.GroupKey)),
+				mdPipeSafe(strings.Join(p.Layers, " → ")),
+				p.LikelihoodScore,
+				p.ImpactScore,
+				p.RiskScore,
+				kev,
+				mdPipeSafe(p.ChokePoint),
+				mdPipeSafe(guard.RedactSecrets(p.Remediation)),
+			)
+		}
+		b.WriteString("\n")
+	}
+	if len(meta.TopFixes) > 0 {
+		b.WriteString("### Top Choke-Point Remediation Actions\n\n")
+		b.WriteString("| Layer | Priority | Paths Impacted | Total Risk Reduced | Action |\n")
+		b.WriteString("| --- | :---: | :---: | :---: | --- |\n")
+		for _, fx := range meta.TopFixes {
+			fmt.Fprintf(b, "| %s | %s | %d | %d | %s |\n",
+				mdPipeSafe(fx.Layer),
+				strings.ToUpper(fx.Priority),
+				fx.PathsImpact,
+				fx.RiskReduced,
+				mdPipeSafe(guard.RedactSecrets(fx.Action)),
+			)
+		}
+		b.WriteString("\n")
+	}
+}
+
+func writeAssumptionsAndFallbacksMarkdown(b *strings.Builder, meta TaskReportMeta) {
+	if len(meta.Assumptions) == 0 && len(meta.Fallbacks) == 0 {
+		return
+	}
+	b.WriteString("## Assessment Assumptions & Fallback Log\n\n")
+	if len(meta.Assumptions) > 0 {
+		b.WriteString("### Explicit Assumptions\n\n")
+		for _, a := range meta.Assumptions {
+			fmt.Fprintf(b, "- %s\n", guard.RedactSecrets(strings.TrimSpace(a)))
+		}
+		b.WriteString("\n")
+	}
+	if len(meta.Fallbacks) > 0 {
+		b.WriteString("### Non-Destructive Fallbacks Declared / Taken\n\n")
+		for _, fb := range meta.Fallbacks {
+			fmt.Fprintf(b, "- %s\n", guard.RedactSecrets(strings.TrimSpace(fb)))
+		}
+		b.WriteString("\n")
+	}
+}
+
+func mdPipeSafe(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\n", " "), "|", "\\|")
 }
 
 func writeFindingMarkdownSection(b *strings.Builder, idx int, f *db.DBFinding) {
